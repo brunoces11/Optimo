@@ -1,8 +1,9 @@
-FROM node:22.14.0-alpine3.21 AS frontend-build
+FROM node:22.22.2-alpine3.23 AS frontend-build
 
 WORKDIR /build
 
 COPY frontend/package.json frontend/package-lock.json ./
+COPY frontend/scripts ./scripts
 RUN npm ci
 
 COPY frontend/ ./
