@@ -89,7 +89,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
   }, []);
   useEffect(() => {
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { draft.current = null; setPreview(null); movingRef.current = null; setMoving(null); gesture.current = null; createGesture.current = null; if (toolRef.current) completeRef.current(); else onSelect(null); } };
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { draft.current = null; setPreview(null); movingRef.current = null; setMoving(null); gesture.current = null; createGesture.current = null; setSelectedHandle(null); if (toolRef.current) completeRef.current(); else onSelect(null); } };
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
   }, [onSelect]);
@@ -295,7 +295,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const futureTime = candles[candles.length - 1].time + (fraction - (candles.length - 1)) * BUCKETS[resolution][0];
     if (fraction > candles.length - 1 && futureTime > Date.now() / 1000) {
       if (convertedPrice === null || !Number.isFinite(convertedPrice) || convertedPrice <= 0) return;
-      onSelect(null);
+      setSelectedHandle(null); onSelect(null);
       onOptionPoint({ kind: 'projection', time: Math.round(futureTime), price: convertedPrice, placement: y < chartRef.current.paneSize().height / 2 ? 'below' : 'above' });
       return;
     }
@@ -304,7 +304,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const placement = convertedPrice !== null && Number.isFinite(convertedPrice)
       ? (convertedPrice >= (candle.high + candle.low) / 2 ? 'above' : 'below')
       : (y <= chartRef.current.paneSize().height / 2 ? 'above' : 'below');
-    onSelect(null);
+    setSelectedHandle(null); onSelect(null);
     onOptionPoint({ kind: 'historical', time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
   };
   const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
@@ -316,7 +316,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const startCreate = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || !toolRef.current) return;
     const anchor = toAnchor(event); if (!anchor) return;
-    event.stopPropagation(); event.preventDefault(); onSelect(null);
+    event.stopPropagation(); event.preventDefault(); setSelectedHandle(null); onSelect(null);
     if (toolRef.current === 'horizontal') { commit(createDrawing('horizontal', anchor, anchor)); return; }
     if (draft.current) { commit(createDrawing(toolRef.current, draft.current, anchor)); return; }
     draft.current = anchor; createGesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
@@ -327,7 +327,9 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     event.stopPropagation(); event.preventDefault();
     if (event.ctrlKey) { setSelectedHandle(null); onSelect(item.id, true); return; }
     if (toolRef.current) completeRef.current();
-    draft.current = null; setPreview(null); setSelectedHandle(handle === 'body' ? null : { id: item.id, handle }); onSelect(item.id);
+    draft.current = null; setPreview(null);
+    if (handle === 'body') { setSelectedHandle(null); onSelect(item.id); }
+    else { setSelectedHandle({ id: item.id, handle }); onSelect(null); }
     gesture.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, original: item, handle };
     svgRef.current?.setPointerCapture(event.pointerId);
   };
@@ -406,13 +408,14 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     onPointerUp={endPan}
     onPointerCancel={endPan}
     onContextMenu={event => event.preventDefault()}>
-    <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={event => { if (!drawingTool && event.button === 0) onSelect(null); }} />
+    <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={event => { if (!drawingTool && event.button === 0) { setSelectedHandle(null); onSelect(null); } }} />
     <div className="volume-indicator-label" aria-label="Indicador de volume em BTC">VOLUME · BTC</div>
     <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
       {drawingTool && pane && <rect className="drawing-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" />}
       {projections.map((item) => { const drawing = moving?.id === item.id ? moving : item.id === 'preview' ? preview : drawings.find(d => d.id === item.id); if (!drawing) return null;
         const dash = drawing.line_style === 'dashed' ? '6 4' : drawing.line_style === 'dotted' ? '2 3' : drawing.line_style === 'long-dashed' ? '12 5' : undefined;
         const selected = selectedDrawingIds.includes(item.id), hit = (handle = 'body') => (event: React.PointerEvent<SVGElement>) => startMove(event, drawing, handle);
+        const activeHandle = selectedHandle?.id === item.id ? selectedHandle.handle : null;
         const displayColor = selected ? selectedDrawingColor(drawing.color) : drawing.color;
         const line = (x1: number, y1: number, x2: number, y2: number, key: string) => <g key={key}><line x1={x1} y1={y1} x2={x2} y2={y2} /><line className="drawing-hit" x1={x1} y1={y1} x2={x2} y2={y2} onPointerDown={hit()} /></g>;
         const alpha = (drawing.opacity ?? 100) / 100 * (item.id === 'preview' ? 0.7 : 1);
@@ -422,7 +425,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
           {item.tool === 'horizontal' && line(0, item.y1, item.width, item.y1, 'horizontal')}
           {item.tool === 'rectangle' && <><rect className="drawing-rect" x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill={drawing.color} fillOpacity={0.12 * alpha} onPointerDown={hit()} /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
           {item.tool === 'fibonacci' && [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(level => { const y = item.y1 + (item.y2 - item.y1) * level; return <g key={level}>{line(Math.min(item.x1, item.x2), y, Math.max(item.x1, item.x2), y, String(level))}<text x={Math.min(item.x1, item.x2) + 3} y={y - 3} stroke="none">{(level * 100).toFixed(1)}%</text></g>; })}
-          {selected && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].map(([x,y,handle]) => { const active = selectedHandle?.id === item.id && selectedHandle.handle === handle; return <circle key={String(handle)} className={`drawing-handle${active ? ' selected' : ''}`} cx={Number(x)} cy={Number(y)} r="5" style={active ? { fill: displayColor } : undefined} strokeOpacity="1" fillOpacity="1" strokeDasharray="none" onPointerDown={hit(String(handle))} />; })}
+          {(selected || activeHandle) && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].filter(([, , handle]) => !activeHandle || activeHandle === handle).map(([x,y,handle]) => { const active = activeHandle === handle; return <circle key={String(handle)} className={`drawing-handle${active ? ' selected' : ''}`} cx={Number(x)} cy={Number(y)} r="5" style={active ? { fill: displayColor } : undefined} strokeOpacity="1" fillOpacity="1" strokeDasharray="none" onPointerDown={hit(String(handle))} />; })}
         </g>;
       })}
       {markingOptions && pane && <rect className="drawing-input option-point-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" onPointerDown={placeOptionPoint} />}
