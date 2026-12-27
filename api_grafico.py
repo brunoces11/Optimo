@@ -1,6 +1,9 @@
-"""API local de leitura para a interface gráfica."""
+"""API e interface web para a plataforma gráfica."""
+import os
+from pathlib import Path
 from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
@@ -9,6 +12,7 @@ from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle
 
 app = FastAPI(title='BTC Graph')
 store = CandleStore()
+frontend_dist = Path(__file__).resolve().parent / 'frontend' / 'dist'
 
 
 class PedidoProjecao(BaseModel):
@@ -39,7 +43,9 @@ def get_layout():
 @app.put('/api/layout')
 def put_layout(layout: Layout, request: Request):
     origin = request.headers.get('origin')
-    if origin and origin not in ('http://127.0.0.1:5173', 'http://localhost:5173'):
+    allowed_origins = {'http://127.0.0.1:5173', 'http://localhost:5173'}
+    allowed_origins.update(item.strip() for item in os.environ.get('OPTIMO_ALLOWED_ORIGINS', '').split(',') if item.strip())
+    if origin and origin not in allowed_origins:
         raise HTTPException(status_code=403, detail='Origem não autorizada.')
     try:
         return save_layout(layout)
@@ -131,3 +137,7 @@ def candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=f'Dados indisponíveis: {exc}') from exc
+
+
+if frontend_dist.is_dir():
+    app.mount('/', StaticFiles(directory=frontend_dist, html=True), name='frontend')

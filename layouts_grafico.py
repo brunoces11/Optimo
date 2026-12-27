@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-LAYOUT_DIR = Path(__file__).resolve().parent / 'dados_layouts'
+LAYOUT_DIR = Path(os.environ.get('OPTIMO_LAYOUT_DIR') or Path(__file__).resolve().parent / 'dados_layouts')
 _lock = Lock()
 
 

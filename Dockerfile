@@ -1,4 +1,14 @@
-FROM python:3.14.7-slim
+FROM node:22.14.0-alpine3.21 AS frontend-build
+
+WORKDIR /build
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.14.7-slim AS app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -13,8 +23,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && chown -R 10001:10001 /app /data
 
 COPY --chown=10001:10001 . /app
+COPY --from=frontend-build --chown=10001:10001 /build/dist /app/frontend/dist
 
 USER 10001:10001
-EXPOSE 8501
+EXPOSE 8765
 
-CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+CMD ["python", "-m", "uvicorn", "api_grafico:app", "--host=0.0.0.0", "--port=8765"]
