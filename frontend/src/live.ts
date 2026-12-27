@@ -1,18 +1,19 @@
-import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
-import type { Resolution } from './api';
+import type { UTCTimestamp } from 'lightweight-charts';
+import type { ChartCandle, Resolution } from './api';
 
 export const BUCKETS: Record<Resolution, [number, number]> = {
   '15M': [900, 0], '30M': [1800, 0], '1H': [3600, 0], '2H': [7200, 0],
   '4H': [14400, 0], '8H': [28800, 0], '12H': [43200, 0], '1D': [86400, 28800], '1W': [604800, 374400],
 };
-type Candle = CandlestickData<UTCTimestamp>;
-export type Minute = { tick: number; open: number; high: number; low: number; close: number };
+type Candle = ChartCandle;
+export type Minute = { tick: number; open: number; high: number; low: number; close: number; volume?: number };
 type Callbacks = { onCandle: (candle: Minute) => boolean; onStatus: (status: 'waiting' | 'live' | 'offline') => void; onReconnect: () => void };
 
 export function mergeMinute(last: Candle, data: Minute, resolution: Resolution): Candle | null {
   const values = [data.open, data.high, data.low, data.close];
   if (!Number.isSafeInteger(data.tick) || data.tick % 60000 !== 0 ||
       values.some(value => typeof value !== 'number' || !Number.isFinite(value) || value <= 0) ||
+      (data.volume !== undefined && (typeof data.volume !== 'number' || !Number.isFinite(data.volume) || data.volume < 0)) ||
       data.low > Math.min(data.open, data.close) || data.high < Math.max(data.open, data.close)) return null;
   const minute = data.tick / 1000;
   const [step, offset] = BUCKETS[resolution];
@@ -21,9 +22,9 @@ export function mergeMinute(last: Candle, data: Minute, resolution: Resolution):
   if (bucket > last.time) {
     // Se perdemos o início do candle novo, a carga inicial deve ser refeita.
     if (minute !== bucket) return null;
-    return { time: bucket as UTCTimestamp, open: data.open, high: data.high, low: data.low, close: data.close };
+    return { time: bucket as UTCTimestamp, open: data.open, high: data.high, low: data.low, close: data.close, ...(data.volume === undefined ? {} : { volume: data.volume }) };
   }
-  return { ...last, high: Math.max(last.high, data.high), low: Math.min(last.low, data.low), close: data.close };
+  return { ...last, high: Math.max(last.high, data.high), low: Math.min(last.low, data.low), close: data.close, ...(data.volume === undefined ? {} : { volume: data.volume }) };
 }
 
 export function subscribeCandles(callbacks: Callbacks): () => void {

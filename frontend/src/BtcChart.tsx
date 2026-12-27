@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { CandlestickSeries, LineSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
-import type { Drawing, DrawingTool, Resolution } from './api';
+import { CandlestickSeries, HistogramSeries, LineSeries, ColorType, createChart, CrosshairMode, TickMarkType, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
+import type { ChartCandle, Drawing, DrawingTool, Resolution } from './api';
 import type { OptionPoint, OptionPointDraft } from './optionPoints';
 import { BUCKETS } from './live';
 import { formatBtc } from './formatBtc';
@@ -19,9 +19,9 @@ const selectedDrawingColor = (color: string) => {
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: CandlestickData<UTCTimestamp>[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; selectedDrawingIds: string[]; onSelect: (id: string | null, additive?: boolean) => void; historyAction?: number };
+type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: ChartCandle[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; selectedDrawingIds: string[]; onSelect: (id: string | null, additive?: boolean) => void; historyAction?: number };
 
-function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number, futureStep?: number): number | null {
+function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: ChartCandle[], time: number, futureStep?: number): number | null {
   if (candles.length < 2) return null;
   let low = 0, high = candles.length - 1;
   while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < time) low = mid + 1; else high = mid; }
@@ -57,6 +57,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const resolutionRef = useRef(resolution);
   resolutionRef.current = resolution;
   const futureSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const futureEnd = useRef(0);
   const extendFuture = useRef<(to?: number) => void>(() => {});
   const lastPriceRange = useRef<{ from: number; to: number } | null>(null);
@@ -95,7 +96,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const onOlderRef = useRef(onOlder);
-  const previous = useRef<{ resolution: string; first: number; length: number; firstItem?: CandlestickData<UTCTimestamp>; lastItem?: CandlestickData<UTCTimestamp>; penultimateItem?: CandlestickData<UTCTimestamp> }>({ resolution: '', first: 0, length: 0 });
+  const previous = useRef<{ resolution: string; first: number; length: number; firstItem?: ChartCandle; lastItem?: ChartCandle; penultimateItem?: ChartCandle }>({ resolution: '', first: 0, length: 0 });
   onOlderRef.current = onOlder;
 
   useEffect(() => {
@@ -111,6 +112,12 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       localization: { locale: 'pt-BR', priceFormatter: (price: number) => priceFormatter.format(price) },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
+    const volume = chart.addSeries(HistogramSeries, {
+      priceScaleId: 'volume', priceFormat: { type: 'volume' },
+      priceLineVisible: false, lastValueVisible: false,
+    });
+    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.78, bottom: 0 }, borderColor: '#26303d' });
+    volumeSeriesRef.current = volume;
     // Only times: no prices or OHLC are manufactured for future navigation.
     const future = chart.addSeries(LineSeries, { visible: false, priceScaleId: 'future-time', lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null });
     futureSeriesRef.current = future;
@@ -203,6 +210,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       chartRef.current = null;
       seriesRef.current = null;
       futureSeriesRef.current = null;
+      volumeSeriesRef.current = null;
       futureEnd.current = 0;
       lastPriceRange.current = null;
       frozeFuturePrice.current = false;
@@ -242,6 +250,9 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     }
     if (incremental) series.update(last);
     else series.setData(data);
+    volumeSeriesRef.current?.setData(data.flatMap(candle => Number.isFinite(candle.volume) && candle.volume! >= 0
+      ? [{ time: candle.time, value: candle.volume!, color: candle.close >= candle.open ? '#26a69a88' : '#ef535088' }]
+      : []));
     // Rebuild the time-only suffix as real bars arrive; keep indices aligned.
     if (!incremental || old.lastItem?.time !== last.time) {
       futureEnd.current = 0;
@@ -396,6 +407,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     onPointerCancel={endPan}
     onContextMenu={event => event.preventDefault()}>
     <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={event => { if (!drawingTool && event.button === 0) onSelect(null); }} />
+    <div className="volume-indicator-label" aria-label="Indicador de volume em BTC">VOLUME · BTC</div>
     <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
       {drawingTool && pane && <rect className="drawing-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" />}
       {projections.map((item) => { const drawing = moving?.id === item.id ? moving : item.id === 'preview' ? preview : drawings.find(d => d.id === item.id); if (!drawing) return null;

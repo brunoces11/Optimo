@@ -54,8 +54,11 @@ def pagina_atual(resolution, limit=2000, before=None, version=None, *, now=None,
         arrays = [result[name] for name in ('ticks', 'open', 'high', 'low', 'close')]
         if any(not isinstance(values, list) for values in arrays) or len({len(values) for values in arrays}) != 1:
             raise ValueError('Resposta de candles inválida')
+        volumes = result.get('volume')
+        if volumes is not None and (not isinstance(volumes, list) or len(volumes) != len(arrays[0])):
+            raise ValueError('Volume da Deribit inválido')
         base = []
-        for tick, opening, high, low, close in zip(*arrays):
+        for index, (tick, opening, high, low, close) in enumerate(zip(*arrays)):
             if isinstance(tick, bool) or not isinstance(tick, int) or tick % 1000:
                 raise ValueError('Timestamp inválido')
             timestamp = tick // 1000
@@ -66,7 +69,13 @@ def pagina_atual(resolution, limit=2000, before=None, version=None, *, now=None,
                 raise ValueError('OHLC inválido')
             if base and timestamp != base[-1]['time'] + base_step:
                 raise ValueError('Histórico retornado com lacuna ou duplicata')
-            base.append({'time': timestamp, 'open': values[0], 'high': values[1], 'low': values[2], 'close': values[3]})
+            candle = {'time': timestamp, 'open': values[0], 'high': values[1], 'low': values[2], 'close': values[3]}
+            if volumes is not None:
+                volume = float(volumes[index])
+                if not math.isfinite(volume) or volume < 0:
+                    raise ValueError('Volume inválido recebido da Deribit')
+                candle['volume'] = volume
+            base.append(candle)
         if not base:
             if before is not None:
                 return _response([], resolution, version, anchor, None)
@@ -86,6 +95,10 @@ def pagina_atual(resolution, limit=2000, before=None, version=None, *, now=None,
             previous['high'] = max(previous['high'], candle['high'])
             previous['low'] = min(previous['low'], candle['low'])
             previous['close'] = candle['close']
+            if 'volume' in previous and 'volume' in candle:
+                previous['volume'] += candle['volume']
+            else:
+                previous.pop('volume', None)
     if before is None:
         expected = ((anchor - offset) // group_step) * group_step + offset
         if not groups or groups[-1]['time'] != expected:

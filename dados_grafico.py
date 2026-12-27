@@ -72,8 +72,16 @@ def ler_serie(path, step, offset):
                 if ts > now_ms or (row['candle_closed'] == 'true' and ts + step > now_ms):
                     raise ValueError('candle futuro')
                 incomplete = row['candle_closed'] == 'false'
+                volume = None
+                if row.get('volume_btc') not in (None, ''):
+                    volume = float(row['volume_btc'])
+                    if not math.isfinite(volume) or volume < 0:
+                        raise ValueError('volume inválido')
                 if not incomplete:
-                    candles.append({'time': ts // 1000, **values})
+                    candle = {'time': ts // 1000, **values}
+                    if volume is not None:
+                        candle['volume'] = volume
+                    candles.append(candle)
                 previous = ts
             except (KeyError, ValueError, TypeError, OverflowError, OSError) as exc:
                 raise ValueError(f'Linha {line}: {exc}') from exc
@@ -143,13 +151,15 @@ class CandleStore:
                         if len(current) == count and current[0]['time'] == group_start:
                             groups.append({'time': group_start, 'open': current[0]['open'],
                                            'high': max(c['high'] for c in current),
-                                           'low': min(c['low'] for c in current), 'close': current[-1]['close']})
+                                           'low': min(c['low'] for c in current), 'close': current[-1]['close'],
+                                           **({'volume': sum(c['volume'] for c in current)} if all('volume' in c for c in current) else {})})
                         group_start, current = start, []
                     current.append(candle)
                 if len(current) == count and current[0]['time'] == group_start:
                     groups.append({'time': group_start, 'open': current[0]['open'],
                                    'high': max(c['high'] for c in current),
-                                   'low': min(c['low'] for c in current), 'close': current[-1]['close']})
+                                   'low': min(c['low'] for c in current), 'close': current[-1]['close'],
+                                   **({'volume': sum(c['volume'] for c in current)} if all('volume' in c for c in current) else {})})
                 if not groups:
                     raise ValueError('Histórico insuficiente para esse intervalo')
                 aggregated = Series(tuple(groups), tuple(c['time'] for c in groups), series.version,
@@ -194,6 +204,9 @@ class CandleStore:
             arrays = [result[key] for key in fields]
             if result.get('status') != 'ok' or any(not isinstance(a, list) for a in arrays) or len({len(a) for a in arrays}) != 1:
                 raise ValueError('Resposta de candles inválida')
+            volumes = result.get('volume')
+            if volumes is not None and (not isinstance(volumes, list) or len(volumes) != len(arrays[0])):
+                raise ValueError('Volume da Deribit inválido')
             candles = []
             for tick, o, h, l, c in zip(*arrays):
                 if isinstance(tick, bool) or not isinstance(tick, int) or tick % (step * 1000) or not start * 1000 <= tick < end * 1000:
@@ -203,7 +216,13 @@ class CandleStore:
                     raise ValueError('OHLC inválido recebido da Deribit')
                 if candles and tick // 1000 != candles[-1]['time'] + step:
                     raise ValueError('Resposta da Deribit com lacuna ou duplicata')
-                candles.append(dict(time=tick // 1000, open=values[0], high=values[1], low=values[2], close=values[3]))
+                candle = dict(time=tick // 1000, open=values[0], high=values[1], low=values[2], close=values[3])
+                if volumes is not None:
+                    volume = float(volumes[len(candles)])
+                    if not math.isfinite(volume) or volume < 0:
+                        raise ValueError('Volume inválido recebido da Deribit')
+                    candle['volume'] = volume
+                candles.append(candle)
             if not candles:
                 raise ValueError('Sem candles disponíveis nesse intervalo')
         except (URLError, TimeoutError, OSError, KeyError, TypeError, json.JSONDecodeError) as exc:

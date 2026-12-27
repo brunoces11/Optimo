@@ -93,8 +93,9 @@ export async function putLayout(layout: Layout): Promise<Layout> {
   if (!response.ok) throw new Error('Não foi possível salvar o layout. Tentaremos novamente.');
   return response.json() as Promise<Layout>;
 }
+export type ChartCandle = CandlestickData<UTCTimestamp> & { volume?: number };
 export interface Page {
-  candles: CandlestickData<UTCTimestamp>[];
+  candles: ChartCandle[];
   version: string;
   resolution: Resolution;
   source: string;

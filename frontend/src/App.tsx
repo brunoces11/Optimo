@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
 import OptionsPanel from './OptionsPanel';
-import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type OptionSession, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type OptionSession, type Page, type Resolution, type DrawingTool, type Drawing, type ChartCandle } from './api';
 import { restoreOptionPoints, type OptionPoint, type OptionPointDraft } from './optionPoints';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
@@ -328,13 +327,13 @@ export default function App() {
   const expiryDates = [...new Set(optionInstruments.map(item => item.expiration_timestamp))].sort((a, b) => a - b);
   const timezoneDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<Page | null>(null);
-  const [data, setData] = useState<CandlestickData<UTCTimestamp>[]>([]);
+  const [data, setData] = useState<ChartCandle[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [connection, setConnection] = useState<'waiting' | 'live' | 'offline'>('waiting');
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
-  const dataRef = useRef<CandlestickData<UTCTimestamp>[]>([]);
+  const dataRef = useRef<ChartCandle[]>([]);
   const pageRef = useRef<Page | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const pendingRef = useRef(false);
