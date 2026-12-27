@@ -263,6 +263,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', cancel);
   }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
+  const clearSelection = useCallback(() => { setSelectedId(null); setSelectedDrawingIds([]); }, []);
+  const selectItem = (id: string | null, additive = false) => {
+    if (id && additive && !optionPoints.some(point => point.id === id)) {
+      setSelectedId(null);
+      setSelectedDrawingIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+      return;
+    }
+    if (id && optionPoints.some(point => point.id === id)) {
+      setSelectedId(id);
+      setSelectedDrawingIds([]);
+      return;
+    }
+    setSelectedId(null);
+    setSelectedDrawingIds(id ? [id] : []);
+  };
   const [lineMenuOpen, setLineMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
@@ -270,13 +286,16 @@ export default function App() {
   const [historyAction, setHistoryAction] = useState(0);
   const opacityGroup = useRef<string | undefined>(undefined);
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
-  useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId]);
+  useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId, selectedDrawingIds.join('|')]);
   const deleteSelected = useCallback(() => {
-    if (!selectedId) return;
-    if (optionPoints.some(point => point.id === selectedId)) setOptionPoints(points => points.filter(point => point.id !== selectedId));
-    else updateDrawings(drawings => drawings.filter(item => item.id !== selectedId));
+    if (selectedId && optionPoints.some(point => point.id === selectedId)) setOptionPoints(points => points.filter(item => item.id !== selectedId));
+    else if (selectedDrawingIds.length) {
+      const selected = new Set(selectedDrawingIds);
+      updateDrawings(drawings => drawings.filter(item => !selected.has(item.id)));
+    } else return;
     setSelectedId(null);
-  }, [selectedId, optionPoints, updateDrawings]);
+    setSelectedDrawingIds([]);
+  }, [selectedId, selectedDrawingIds, optionPoints, updateDrawings]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
@@ -288,7 +307,7 @@ export default function App() {
       event.preventDefault();
       opacityGroup.current = undefined;
       setDrawingTool(null);
-      setSelectedId(null);
+      clearSelection();
       setHistoryAction(value => value + 1);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -296,7 +315,7 @@ export default function App() {
   }, [navigateDrawings]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' || !selectedId || event.repeat || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
+      if (event.key !== 'Delete' || (!selectedId && !selectedDrawingIds.length) || event.repeat || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
       const target = event.target;
       if (target instanceof window.Element && (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || (target instanceof window.HTMLElement && target.isContentEditable))) return;
       event.preventDefault();
@@ -304,7 +323,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, deleteSelected]);
+  }, [selectedId, selectedDrawingIds, deleteSelected]);
   const resolution = layout?.resolution ?? '1D';
   const expiryDates = [...new Set(optionInstruments.map(item => item.expiration_timestamp))].sort((a, b) => a - b);
   const timezoneDialog = useRef<HTMLDialogElement>(null);
@@ -445,7 +464,7 @@ export default function App() {
     }
   };
 
-  return <main onPointerDown={(event) => { const target = event.target; if (selectedId && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) setSelectedId(null); }}>
+  return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
     <header>
       <div className="identity"><strong>BITBOM</strong><span className="identity-separator" aria-hidden="true" /><BitcoinQuote /></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
@@ -466,7 +485,7 @@ export default function App() {
             <div ref={element => { const summary = element?.previousElementSibling; if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
-                <button type="button" className="strike-add" aria-label="Adicionar pontos ao gráfico" aria-pressed={markingOptions} title="Adicionar pontos ao gráfico" onClick={() => { setDrawingTool(null); setSelectedId(null); setMarkingOptions(true); }}>+</button>
+                <button type="button" className="strike-add" aria-label="Adicionar pontos ao gráfico" aria-pressed={markingOptions} title="Adicionar pontos ao gráfico" onClick={() => { setDrawingTool(null); clearSelection(); setMarkingOptions(true); }}>+</button>
                 <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); if (optionPoints.some(point => point.id === selectedId)) setSelectedId(null); setOptionPoints([]); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               {optionCatalogError && <div className="strike-error" role="alert">{optionCatalogError}</div>}
@@ -491,7 +510,7 @@ export default function App() {
                   <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
                 </tr>; })}</tbody>
               </table></div>
-              <div className="strike-menu-actions"><button type="button" onClick={event => { if (choices.length) { setCompactDates(current => [...current.filter(item => item !== date), date]); setDrawingTool(null); setSelectedId(null); setMarkingOptions(true); } else { const details = event.currentTarget.closest('details'); if (details) details.open = false; } }}>OK</button></div>
+              <div className="strike-menu-actions"><button type="button" onClick={event => { if (choices.length) { setCompactDates(current => [...current.filter(item => item !== date), date]); setDrawingTool(null); clearSelection(); setMarkingOptions(true); } else { const details = event.currentTarget.closest('details'); if (details) details.open = false; } }}>OK</button></div>
               </>}
             </div>
           </details>;
@@ -507,35 +526,42 @@ export default function App() {
         </div>
         <div className="toolbar-separator" aria-hidden="true" />
         <div className="drawing-tools">
-        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
-        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
-        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
-        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
+        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
+        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
         </div>
         <button type="button" className="timezone-trigger" aria-label="Escolher fuso horário" title={timeZone === 'UTC' ? 'Deribit · UTC' : 'Brasil · Brasília / Rio de Janeiro'} onClick={() => timezoneDialog.current?.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
       </aside>
-      {layout.drawings.find(item => item.id === selectedId) && (() => {
-        const selected = layout.drawings.find(item => item.id === selectedId)!;
-        const change = (patch: Partial<Drawing>, group?: string) => { setSelectedId(selected.id); updateDrawings(drawings => drawings.map(item => item.id === selected.id ? { ...item, ...patch } : item), group); };
+      {layout.drawings.filter(item => selectedDrawingIds.includes(item.id)).length > 0 && (() => {
+        const selectedDrawings = layout.drawings.filter(item => selectedDrawingIds.includes(item.id));
+        const selected = selectedDrawings[0];
+        const selectedSet = new Set(selectedDrawingIds);
+        const common = <K extends keyof Drawing>(key: K): Drawing[K] | undefined => selectedDrawings.every(item => item[key] === selectedDrawings[0][key]) ? selectedDrawings[0][key] : undefined;
+        const commonColor = common('color');
+        const commonOpacity = common('opacity');
+        const commonWidth = common('line_width');
+        const commonStyle = common('line_style');
+        const change = (patch: Partial<Drawing>, group?: string) => { updateDrawings(drawings => drawings.map(item => selectedSet.has(item.id) ? { ...item, ...patch } : item), group); };
         return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setLineMenuOpen(false); setColorMenuOpen(false); } }}>
           <span className="drawing-settings-drag" aria-label="Arrastar barra de configurações" title="Arrastar barra de configurações" onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); toolbarDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: toolbarOffset.x, offsetY: toolbarOffset.y }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const drag = toolbarDrag.current; if (drag?.pointerId === event.pointerId) setToolbarOffset({ x: drag.offsetX + event.clientX - drag.x, y: drag.offsetY + event.clientY - drag.y }); }} onPointerUp={event => { if (toolbarDrag.current?.pointerId === event.pointerId) toolbarDrag.current = null; }} onPointerCancel={() => { toolbarDrag.current = null; }}><svg viewBox="0 0 8 16" aria-hidden="true"><circle cx="2" cy="3" r="1"/><circle cx="6" cy="3" r="1"/><circle cx="2" cy="8" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="2" cy="13" r="1"/><circle cx="6" cy="13" r="1"/></svg></span>
           <div className="drawing-color-menu">
-            <button type="button" className="drawing-color-trigger" aria-label="Cor do desenho" title="Cor do desenho" aria-haspopup="dialog" aria-expanded={colorMenuOpen} onClick={() => { setColorMenuOpen(open => !open); setLineMenuOpen(false); }}><span style={{ backgroundColor: selected.color }} /></button>
+            <button type="button" className="drawing-color-trigger" aria-label="Cor do desenho" title={commonColor ? 'Cor do desenho' : 'Seleção com cores diferentes; escolha uma cor para padronizar'} aria-haspopup="dialog" aria-expanded={colorMenuOpen} onClick={() => { setColorMenuOpen(open => !open); setLineMenuOpen(false); }}><span style={{ background: commonColor ?? 'linear-gradient(135deg, #ff0000 0 25%, #ffff00 25% 50%, #00ff00 50% 75%, #0080ff 75%)' }} /></button>
             {colorMenuOpen && <div className="drawing-color-panel" role="dialog" aria-label="Paleta de cores">
-              <div className="drawing-color-swatches" aria-label="Cores">{drawingColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
-              <div className="drawing-gray-swatches" aria-label="Tons de cinza">{grayColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
-              <label className="drawing-opacity"><span>Opacidade</span><input type="range" aria-label="Opacidade do desenho" min="0" max="100" step="1" value={selected.opacity ?? 100} onPointerDown={() => { opacityGroup.current = crypto.randomUUID(); }} onPointerUp={() => { opacityGroup.current = undefined; }} onPointerCancel={() => { opacityGroup.current = undefined; }} onBlur={() => { opacityGroup.current = undefined; }} onChange={event => change({ opacity: Number(event.target.value) }, opacityGroup.current)} /><input type="number" aria-label="Opacidade em porcentagem" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) change({ opacity: Math.min(100, Math.max(0, Math.round(value))) }); }} /><span>%</span></label>
+              <div className="drawing-color-swatches" aria-label="Cores">{drawingColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={commonColor?.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
+              <div className="drawing-gray-swatches" aria-label="Tons de cinza">{grayColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={commonColor?.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
+              <label className="drawing-opacity"><span>{commonOpacity === undefined ? 'Opacidade · mista' : 'Opacidade'}</span><input type="range" aria-label="Opacidade dos desenhos selecionados" min="0" max="100" step="1" value={commonOpacity ?? selected.opacity ?? 100} onPointerDown={() => { opacityGroup.current = crypto.randomUUID(); }} onPointerUp={() => { opacityGroup.current = undefined; }} onPointerCancel={() => { opacityGroup.current = undefined; }} onBlur={() => { opacityGroup.current = undefined; }} onChange={event => change({ opacity: Number(event.target.value) }, opacityGroup.current)} /><input type="number" aria-label="Opacidade em porcentagem" min="0" max="100" step="1" value={commonOpacity ?? ''} onChange={event => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) change({ opacity: Math.min(100, Math.max(0, Math.round(value))) }); }} /><span>%</span></label>
             </div>}
           </div>
-          <label className="drawing-select" title={`Espessura: ${selected.line_width} px`}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 3h16" strokeWidth="1"/><path d="M2 9h16" strokeWidth="2"/><path d="M2 15h16" strokeWidth="3"/></svg><select aria-label="Espessura da linha" value={selected.line_width} onChange={event => change({ line_width: Number(event.target.value) })}>{[0.5,1,2,3,4,5,6].map(width => <option key={width} value={width}>{width === 0.5 ? '0,5' : width} px</option>)}</select></label>
+          <label className="drawing-select" title={commonWidth === undefined ? 'Espessuras diferentes; escolha uma para padronizar' : `Espessura: ${commonWidth} px`}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 3h16" strokeWidth="1"/><path d="M2 9h16" strokeWidth="2"/><path d="M2 15h16" strokeWidth="3"/></svg><select aria-label="Espessura da linha" value={commonWidth ?? ''} onChange={event => change({ line_width: Number(event.target.value) })}><option value="" disabled>Mista</option>{[0.5,1,2,3,4,5,6].map(width => <option key={width} value={width}>{width === 0.5 ? '0,5' : width} px</option>)}</select></label>
           <div className="drawing-line-menu">
             <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => { setLineMenuOpen(open => !open); setColorMenuOpen(false); }}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
-            {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={selected.line_style === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
+            {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={commonStyle === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
           </div>
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

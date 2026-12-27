@@ -10,7 +10,7 @@ const optionPriceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDig
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: CandlestickData<UTCTimestamp>[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
+type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: CandlestickData<UTCTimestamp>[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; selectedDrawingIds: string[]; onSelect: (id: string | null, additive?: boolean) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number, futureStep?: number): number | null {
   if (candles.length < 2) return null;
@@ -27,12 +27,12 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
   return next === null ? null : x + fraction * (next - x);
 }
 
-export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
+export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, selectedDrawingIds, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const pointBoxes = useRef(new Map<string, HTMLDivElement>());
   const [spacePan, setSpacePan] = useState(false);
   const [panDragging, setPanDragging] = useState(false);
-  const panGesture = useRef<{ pointer: number; x: number; y: number; width: number; height: number; time: { from: number; to: number }; price: { from: number; to: number } } | null>(null);
+  const panGesture = useRef<{ pointer: number; mode: 'space' | 'right'; x: number; y: number; width: number; height: number; time: { from: number; to: number }; price: { from: number; to: number } } | null>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
   const draft = useRef<Anchor | null>(null);
@@ -304,6 +304,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const startMove = (event: React.PointerEvent<SVGElement>, item: Drawing, handle: string) => {
     if (event.button !== 0) return;
     event.stopPropagation(); event.preventDefault();
+    if (event.ctrlKey) { onSelect(item.id, true); return; }
     if (toolRef.current) completeRef.current();
     draft.current = null; setPreview(null); onSelect(item.id);
     gesture.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, original: item, handle };
@@ -356,13 +357,40 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     });
     onSelect(id);
   };
-  return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
-    <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={() => { if (!drawingTool) onSelect(null); }} />
+  const beginPan = (event: React.PointerEvent<HTMLElement>, mode: 'space' | 'right') => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const time = chart.timeScale().getVisibleLogicalRange();
+    const price = chart.priceScale('right').getVisibleRange();
+    const width = chart.paneSize().width, height = chart.paneSize().height;
+    if (!time || !price || !width || !height) return;
+    event.preventDefault(); event.stopPropagation();
+    panGesture.current = { pointer: event.pointerId, mode, x: event.clientX, y: event.clientY, width, height, time, price };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPanDragging(true);
+  };
+  const movePan = (event: React.PointerEvent<HTMLElement>, mode: 'space' | 'right') => {
+    const active = panGesture.current, chart = chartRef.current;
+    if (!active || active.mode !== mode || active.pointer !== event.pointerId || !chart) return;
+    const dx = event.clientX - active.x, dy = event.clientY - active.y;
+    if (dx) { const shift = dx * (active.time.to - active.time.from) / active.width; chart.timeScale().setVisibleLogicalRange({ from: active.time.from - shift, to: active.time.to - shift }); }
+    if (dy) { const shift = dy * (active.price.to - active.price.from) / active.height; const scale = chart.priceScale('right'); frozeFuturePrice.current = false; scale.setAutoScale(false); scale.setVisibleRange({ from: active.price.from + shift, to: active.price.to + shift }); }
+  };
+  const endPan = (event: React.PointerEvent<HTMLElement>) => {
+    if (panGesture.current?.pointer === event.pointerId) { panGesture.current = null; setPanDragging(false); }
+  };
+  return <div className="chart" aria-label="Gráfico de candles BTC perpetual"
+    onPointerDown={event => { if (event.button === 2) beginPan(event, 'right'); }}
+    onPointerMove={event => movePan(event, 'right')}
+    onPointerUp={endPan}
+    onPointerCancel={endPan}
+    onContextMenu={event => event.preventDefault()}>
+    <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={event => { if (!drawingTool && event.button === 0) onSelect(null); }} />
     <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
       {drawingTool && pane && <rect className="drawing-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" />}
       {projections.map((item) => { const drawing = moving?.id === item.id ? moving : item.id === 'preview' ? preview : drawings.find(d => d.id === item.id); if (!drawing) return null;
         const dash = drawing.line_style === 'dashed' ? '6 4' : drawing.line_style === 'dotted' ? '2 3' : drawing.line_style === 'long-dashed' ? '12 5' : undefined;
-        const selected = selectedId === item.id, hit = (handle = 'body') => (event: React.PointerEvent<SVGElement>) => startMove(event, drawing, handle);
+        const selected = selectedDrawingIds.includes(item.id), hit = (handle = 'body') => (event: React.PointerEvent<SVGElement>) => startMove(event, drawing, handle);
         const line = (x1: number, y1: number, x2: number, y2: number, key: string) => <g key={key}><line x1={x1} y1={y1} x2={x2} y2={y2} /><line className="drawing-hit" x1={x1} y1={y1} x2={x2} y2={y2} onPointerDown={hit()} /></g>;
         const alpha = (drawing.opacity ?? 100) / 100 * (item.id === 'preview' ? 0.7 : 1);
         return <g key={item.id} className={item.id === 'preview' ? 'drawing-preview' : undefined} stroke={drawing.color} strokeWidth={drawing.line_width} strokeDasharray={dash} clipPath={`url(#drawing-clip-${item.id})`} strokeOpacity={alpha} fillOpacity={alpha}>
@@ -407,22 +435,10 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     {(spacePan || panDragging) && pane && <div className={`pan-layer${panDragging ? ' dragging' : ''}`} style={{ width: pane.width, height: pane.height }}
       onPointerDown={event => {
         if (!spacePan || event.button !== 0 || !chartRef.current) return;
-        const time = chartRef.current.timeScale().getVisibleLogicalRange();
-        const price = chartRef.current.priceScale('right').getVisibleRange();
-        if (!time || !price || !pane.width || !pane.height) return;
-        event.preventDefault(); event.stopPropagation();
-        panGesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width: pane.width, height: pane.height, time, price };
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setPanDragging(true);
+        beginPan(event, 'space');
       }}
-      onPointerMove={event => {
-        const active = panGesture.current, chart = chartRef.current;
-        if (!spacePan || !active || active.pointer !== event.pointerId || !chart) return;
-        const dx = event.clientX - active.x, dy = event.clientY - active.y;
-        if (dx) { const shift = dx * (active.time.to - active.time.from) / active.width; chart.timeScale().setVisibleLogicalRange({ from: active.time.from - shift, to: active.time.to - shift }); }
-        if (dy) { const shift = dy * (active.price.to - active.price.from) / active.height; const scale = chart.priceScale('right'); frozeFuturePrice.current = false; scale.setAutoScale(false); scale.setVisibleRange({ from: active.price.from + shift, to: active.price.to + shift }); }
-      }}
-      onPointerUp={event => { if (panGesture.current?.pointer === event.pointerId) { panGesture.current = null; setPanDragging(false); } }}
+      onPointerMove={event => movePan(event, 'space')}
+      onPointerUp={endPan}
       onPointerCancel={() => { panGesture.current = null; setPanDragging(false); }} />}
   </div>;
 }
