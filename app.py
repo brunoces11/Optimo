@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import csv
 from decimal import Decimal
 import math
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +23,7 @@ from coletar_dados import atualizar_precos_diarios
 from coletar_horario_deribit import atualizar_horario
 
 UTC = timezone.utc
+DATA_DIR = Path(os.environ.get('OPTIMO_DATA_DIR') or Path(__file__).parent)
 
 
 def puts_elegiveis(cadastro, agora):
@@ -81,7 +83,7 @@ def area_projecao():
     st.caption('Referência empírica histórica, sem previsão direcional; não são probabilidades implícitas de opções.')
     resolucao = st.selectbox('Resolução da projeção', ['Diária — 10 dias', 'Horária — 240 horas'])
     diaria = resolucao.startswith('Diária')
-    caminho = Path(__file__).with_name('btc_ohlc_deribit_puro.csv' if diaria else 'btc_ohlc_deribit_1h.csv')
+    caminho = DATA_DIR / ('btc_ohlc_deribit_puro.csv' if diaria else 'btc_ohlc_deribit_1h.csv')
     if st.button('Atualizar dados da resolução selecionada'):
         try:
             agora_ms = int(datetime.now(UTC).timestamp() * 1000)
@@ -229,7 +231,7 @@ def main():
     st.title('Simulador de PUTs inversas BTC')
     st.caption('Cenários hipotéticos, sem ordens. Valor teórico futuro não é bid nem execução garantida.')
     if 'cadastro' not in st.session_state:
-        st.session_state.cadastro = ler_cadastro(Path(__file__).with_name('deribit_todos_contratos.csv'))
+        st.session_state.cadastro = ler_cadastro(DATA_DIR / 'deribit_todos_contratos.csv')
     if 'mercado' not in st.session_state:
         st.session_state.mercado = {}
     if 'resumo_agregado' not in st.session_state:
@@ -338,7 +340,7 @@ def main():
                                   on_click=aplicar_observacao, args=(nome, i))
                         if st.button('Salvar snapshot observado', key=f'snapshot{i}'):
                             try:
-                                quantidade_salva = salvar_snapshots([observacao], Path(__file__).with_name('opcoes_btc_snapshots.csv'))
+                                quantidade_salva = salvar_snapshots([observacao], DATA_DIR / 'opcoes_btc_snapshots.csv')
                                 st.success(f'Snapshot salvo; {quantidade_salva} observações no arquivo.')
                             except (ValueError, OSError) as exc:
                                 st.error(f'Snapshot não salvo: {exc}')

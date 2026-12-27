@@ -28,7 +28,7 @@ from volume_deribit import (
 )
 
 # Constantes e caminhos
-OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
+OUTPUT_DIR = os.environ.get("OPTIMO_DATA_DIR", os.path.dirname(os.path.abspath(__file__)))
 DERIBIT_BASE_URL = "https://www.deribit.com/api/v2/public"
 BITFINEX_BASE_URL = "https://api-pub.bitfinex.com/v2"
 

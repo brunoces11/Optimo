@@ -1,0 +1,17 @@
+.env
+.env.*
+env.txt
+.git
+.venv
+venv
+ENV
+__pycache__
+*.py[cod]
+*.log
+opcoes_btc_snapshots.csv
+dados_layouts/
+dados_opcoes/
+frontend/node_modules/
+frontend/dist/
+internet_radar/
+test_*.py
