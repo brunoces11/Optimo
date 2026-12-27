@@ -58,6 +58,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   resolutionRef.current = resolution;
   const futureSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const volumeHeight = useRef(0.10);
   const futureEnd = useRef(0);
   const extendFuture = useRef<(to?: number) => void>(() => {});
   const lastPriceRange = useRef<{ from: number; to: number } | null>(null);
@@ -116,8 +117,42 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       priceScaleId: 'volume', priceFormat: { type: 'volume' },
       priceLineVisible: false, lastValueVisible: false,
     });
-    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.78, bottom: 0 }, borderColor: '#26303d' });
+    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 1 - volumeHeight.current, bottom: 0 }, borderColor: '#26303d' });
     volumeSeriesRef.current = volume;
+    let volumeDrag: { pointer: number; y: number; height: number; paneHeight: number; canvas: HTMLCanvasElement } | null = null;
+    const isVolumeAxis = (event: PointerEvent | MouseEvent) => {
+      if (!(event.target instanceof window.HTMLCanvasElement)) return false;
+      const bounds = element.getBoundingClientRect(), pane = chart.paneSize();
+      const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+      return x >= pane.width && x < pane.width + chart.priceScale('right').width() && y >= pane.height * 0.85 && y < pane.height;
+    };
+    const startVolumeDrag = (event: PointerEvent) => {
+      if (event.button !== 0 || !isVolumeAxis(event)) return;
+      const canvas = event.target as HTMLCanvasElement;
+      volumeDrag = { pointer: event.pointerId, y: event.clientY, height: volumeHeight.current, paneHeight: chart.paneSize().height, canvas };
+      event.preventDefault(); event.stopImmediatePropagation();
+      canvas.setPointerCapture(event.pointerId);
+    };
+    const moveVolumeDrag = (event: PointerEvent) => {
+      if (!volumeDrag || volumeDrag.pointer !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      volumeHeight.current = Math.max(0.025, Math.min(0.45, volumeDrag.height + (volumeDrag.y - event.clientY) / volumeDrag.paneHeight));
+      chart.priceScale('volume').applyOptions({ scaleMargins: { top: 1 - volumeHeight.current, bottom: 0 } });
+    };
+    const endVolumeDrag = (event: PointerEvent) => {
+      if (!volumeDrag || volumeDrag.pointer !== event.pointerId) return;
+      event.stopImmediatePropagation();
+      if (volumeDrag.canvas.hasPointerCapture(event.pointerId)) volumeDrag.canvas.releasePointerCapture(event.pointerId);
+      volumeDrag = null;
+    };
+    const blockVolumeDoubleClick = (event: MouseEvent) => {
+      if (isVolumeAxis(event)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    element.addEventListener('pointerdown', startVolumeDrag, true);
+    element.addEventListener('pointermove', moveVolumeDrag, true);
+    element.addEventListener('pointerup', endVolumeDrag, true);
+    element.addEventListener('pointercancel', endVolumeDrag, true);
+    element.addEventListener('dblclick', blockVolumeDoubleClick, true);
     // Only times: no prices or OHLC are manufactured for future navigation.
     const future = chart.addSeries(LineSeries, { visible: false, priceScaleId: 'future-time', lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null });
     futureSeriesRef.current = future;
@@ -204,6 +239,11 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       element.removeEventListener('pointermove', onPointerMove);
+      element.removeEventListener('pointerdown', startVolumeDrag, true);
+      element.removeEventListener('pointermove', moveVolumeDrag, true);
+      element.removeEventListener('pointerup', endVolumeDrag, true);
+      element.removeEventListener('pointercancel', endVolumeDrag, true);
+      element.removeEventListener('dblclick', blockVolumeDoubleClick, true);
       window.cancelAnimationFrame(frame);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();

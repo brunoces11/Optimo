@@ -22,7 +22,7 @@ const root = createRoot(document.getElementById('root'));
 const base = Math.floor(Date.now()/3600000)*3600;
 const steps = {'15M':900, '1H':3600, '8H':28800, '1D':86400, '1W':604800};
 let points=[], chosen, period='1H';
-const candle = time => ({time, open:50000, high:51000, low:49000, close:50500});
+const candle = time => ({time, open:50000, high:51000, low:49000, close:50500, volume:1000});
 let data = [base-10800,base-7200,base].map(candle);
 const render = () => root.render(React.createElement(BtcChart, {
  data, resolution:period, timeZone:'UTC', markingOptions:true, optionPoints:points,
@@ -33,6 +33,30 @@ const xFor = (scale,q) => {const i=Math.floor(q),x=scale.logicalToCoordinate(i),
 async function run() { try {
  render(); await wait(); await wait();
  const chart=window.actualChart, scale=chart.timeScale();
+ const volumeAxis=document.querySelector('.tv-lightweight-charts tr:first-child td:nth-child(3) canvas:last-child');
+ ensure(volumeAxis,'Right price axis canvas missing');
+ const volumeBounds=volumeAxis.getBoundingClientRect(), pane=chart.paneSize();
+ const volumeX=volumeBounds.left+volumeBounds.width/2, volumeY=volumeBounds.top+pane.height*0.94;
+ const beforeVolume=chart.priceScale('volume').options().scaleMargins.top;
+ const beforePrice=chart.priceScale('right').getVisibleRange();
+ const barHeight=()=>Math.abs(window.actualVolume.priceToCoordinate(0)-window.actualVolume.priceToCoordinate(1000));
+ chart.takeScreenshot();await wait();const initialHeight=barHeight();
+ volumeAxis.setPointerCapture=()=>{};volumeAxis.hasPointerCapture=()=>false;
+ const volumePointer=(type,y)=>volumeAxis.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,button:0,pointerId:7,clientX:volumeX,clientY:y}));
+ volumePointer('pointerdown',volumeY);volumePointer('pointermove',volumeY-70);volumePointer('pointerup',volumeY-70);
+ chart.takeScreenshot();await wait();
+ ensure(chart.priceScale('volume').options().scaleMargins.top<beforeVolume,'Dragging up did not enlarge volume');
+ ensure(barHeight()>initialHeight,'Dragging up did not increase the bar height');
+ ensure(JSON.stringify(chart.priceScale('right').getVisibleRange())===JSON.stringify(beforePrice),'Volume drag changed price scale');
+ const enlarged=chart.priceScale('volume').options().scaleMargins.top;
+ const enlargedHeight=barHeight();
+ volumePointer('pointerdown',volumeY);volumePointer('pointermove',volumeY+90);volumePointer('pointerup',volumeY+90);
+ chart.takeScreenshot();await wait();
+ ensure(chart.priceScale('volume').options().scaleMargins.top>enlarged,'Dragging down did not reduce volume');
+ ensure(barHeight()<enlargedHeight,'Dragging down did not reduce the bar height');
+ const reduced=chart.priceScale('volume').options().scaleMargins.top;
+ volumePointer('pointerdown',volumeBounds.top+pane.height*0.5);volumePointer('pointermove',volumeY-100);volumePointer('pointerup',volumeY-100);
+ ensure(chart.priceScale('volume').options().scaleMargins.top===reduced,'Price axis changed volume scale');
  scale.setVisibleLogicalRange({from:490,to:520});chart.takeScreenshot();await wait();
  ensure(chart.priceScale('right').getVisibleRange()!==null,'Auto price scale was lost in the empty future');
  ensure(Number.isFinite(window.actualCandles.coordinateToPrice(200)),'Empty future has no price conversion');
@@ -84,9 +108,9 @@ const bundle = await build({ stdin: { contents: harness, resolveDir: resolve('.'
     name: 'capture-public-chart-api', setup(builder) {
       builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'capture', namespace: 'capture' }));
       builder.onLoad({ filter: /.*/, namespace: 'capture' }, () => ({ resolveDir: resolve('.'), contents:
-        `export * from ${JSON.stringify(actual)}; import {createChart as original,CandlestickSeries} from ${JSON.stringify(actual)};
+        `export * from ${JSON.stringify(actual)}; import {createChart as original,CandlestickSeries,HistogramSeries} from ${JSON.stringify(actual)};
          export function createChart(...args){const chart=original(...args);window.actualChart=chart;const add=chart.addSeries.bind(chart);
-         chart.addSeries=(definition,...rest)=>{const series=add(definition,...rest);if(definition===CandlestickSeries)window.actualCandles=series;return series;};return chart;}` }));
+         chart.addSeries=(definition,...rest)=>{const series=add(definition,...rest);if(definition===CandlestickSeries)window.actualCandles=series;if(definition===HistogramSeries)window.actualVolume=series;return series;};return chart;}` }));
     },
   }] });
 const directory = await mkdtemp(join(tmpdir(), 'btc-future-navigation-'));
