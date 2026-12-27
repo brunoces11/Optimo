@@ -32,6 +32,16 @@ test('agrupa minutos em intervalos de oito horas alinhados em UTC', () => {
   assert.deepEqual(mergeMinute(last, { ...minute, tick: (time + 28800) * 1000 }, '8H'), { time: time + 28800, open: 105, high: 112, low: 101, close: 111 });
 });
 
+test('volume de minuto não sobrescreve o total do período nem é carregado para o candle seguinte', () => {
+  const time = 1704096000;
+  const last = { time, open: 100, high: 110, low: 90, close: 105, volume: 1000 };
+  const minute = { tick: (time + 60) * 1000, open: 105, high: 112, low: 101, close: 111, volume: 2 };
+  assert.equal(mergeMinute(last, minute, '1D').volume, 1000);
+  const next = mergeMinute(last, { ...minute, tick: (time + 86400) * 1000 }, '1D');
+  assert.equal(next.time, time + 86400);
+  assert.equal(next.volume, undefined);
+});
+
 test('assina canal público, responde heartbeat e trata desconexão', () => {
   const instances = [];
   const sent = [];

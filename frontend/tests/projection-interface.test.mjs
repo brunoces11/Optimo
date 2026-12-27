@@ -43,8 +43,8 @@ test('clique futuro projeta os contratos, cancela exclusões e restaura resultad
       candles: [base - 3600, base].map(time => ({ time, open: 50000, high: 51000, low: 49000, close: 50500 })),
       first_time: base - 3600, last_closed_end: base, next_before: null, incomplete_excluded: false }) };
   };
-  const chartMock = `export const ColorType={Solid:'solid'}, CrosshairMode={Normal:0,Magnet:1},TickMarkType={Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4},CandlestickSeries={},LineSeries={};
-    export function createChart(){return {applyOptions(){},paneSize(){return {width:500,height:300}},priceScale(){return {getVisibleRange(){return {from:40000,to:60000}}}},
+  const chartMock = `export const ColorType={Solid:'solid'}, CrosshairMode={Normal:0,Magnet:1},TickMarkType={Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4},CandlestickSeries={},HistogramSeries={},LineSeries={};
+    export function createChart(){return {applyOptions(){},paneSize(){return {width:500,height:300}},priceScale(){return {applyOptions(){},getVisibleRange(){return {from:40000,to:60000}}}},
       addSeries(){return {setData(){},update(){},priceToCoordinate(p){return (p-40000)/1000},coordinateToPrice(y){return 40000+y*1000}}},
       timeScale(){return {coordinateToLogical(x){return Math.ceil(x/10)},logicalToCoordinate(q){return q*10},getVisibleLogicalRange(){return {from:0,to:50}},setVisibleLogicalRange(){},subscribeVisibleLogicalRangeChange(){},unsubscribeVisibleLogicalRangeChange(){}}},remove(){}}}`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{

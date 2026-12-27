@@ -22,9 +22,11 @@ export function mergeMinute(last: Candle, data: Minute, resolution: Resolution):
   if (bucket > last.time) {
     // Se perdemos o início do candle novo, a carga inicial deve ser refeita.
     if (minute !== bucket) return null;
-    return { time: bucket as UTCTimestamp, open: data.open, high: data.high, low: data.low, close: data.close, ...(data.volume === undefined ? {} : { volume: data.volume }) };
+    return { time: bucket as UTCTimestamp, open: data.open, high: data.high, low: data.low, close: data.close };
   }
-  return { ...last, high: Math.max(last.high, data.high), low: Math.min(last.low, data.low), close: data.close, ...(data.volume === undefined ? {} : { volume: data.volume }) };
+  // A minute's volume cannot replace the total of a larger chart candle.
+  // The chart refreshes period totals from the same on-demand OHLCV endpoint.
+  return { ...last, high: Math.max(last.high, data.high), low: Math.min(last.low, data.low), close: data.close };
 }
 
 export function subscribeCandles(callbacks: Callbacks): () => void {

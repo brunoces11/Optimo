@@ -18,7 +18,7 @@ function Stop-StartedTree([int]$processId) {
     Stop-Process -Id $processId -ErrorAction SilentlyContinue
 }
 try {
-    $api = Start-Process -FilePath $python -ArgumentList '-m', 'uvicorn', 'api_grafico:app', '--host', '127.0.0.1', '--port', '8765' -WorkingDirectory $project -WindowStyle Hidden -PassThru
+    $api = Start-Process -FilePath $python -ArgumentList '-m', 'uvicorn', 'api_grafico:app', '--host', '127.0.0.1', '--port', '8765', '--reload', '--reload-dir', ('"' + $project + '"') -WorkingDirectory $project -WindowStyle Hidden -PassThru
     $ui = Start-Process -FilePath $node -ArgumentList ('"' + $vite + '"') -WorkingDirectory (Join-Path $project 'frontend') -WindowStyle Hidden -PassThru
     $ready = $false
     for ($attempt = 0; $attempt -lt 30; $attempt++) {

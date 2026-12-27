@@ -14,7 +14,7 @@ def resposta(url, timeout):
     ticks = list(range(start, end + 1, step))
     result = {'status': 'ok', 'ticks': [t * 1000 for t in ticks],
               'open': [100] * len(ticks), 'high': [110] * len(ticks),
-              'low': [90] * len(ticks), 'close': [105] * len(ticks)}
+              'low': [90] * len(ticks), 'close': [105] * len(ticks), 'volume': [2] * len(ticks)}
     return BytesIO(json.dumps({'result': result}).encode())
 
 
@@ -34,6 +34,19 @@ class TempoRealTests(unittest.TestCase):
         self.assertEqual(len(page['candles']), 2)
         self.assertEqual(page['candles'][-1]['time'] % 43200, 0)
         self.assertEqual(page['candles'][-1]['high'], 110)
+
+    def test_volume_acompanha_todos_os_candles_e_a_paginacao(self):
+        now = 1704110400 + 1300
+        for resolution in ('15M', '4H', '1D'):
+            with self.subTest(resolution=resolution):
+                page = pagina_atual(resolution, 3, now=now, fetch=resposta)
+                older = pagina_atual(resolution, 3, before=page['next_before'],
+                                     version=page['version'], now=now, fetch=resposta)
+                self.assertEqual(len(page['candles']), 3)
+                self.assertEqual(len(older['candles']), 3)
+                self.assertTrue(all(candle['volume'] > 0 for candle in (*older['candles'], *page['candles'])))
+                if resolution == '4H':
+                    self.assertEqual([candle['volume'] for candle in page['candles']], [8, 8, 2])
 
     def test_versao_invalida_ou_futura_e_recusada(self):
         for version in ('deribit:1D:1700000000', 'deribit:4H:1800000000', 'x'):

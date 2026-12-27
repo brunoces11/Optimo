@@ -10,9 +10,10 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Simulate } from 'react-dom/test-utils';
 
-test('interface carrega candles, troca período e solicita histórico anterior', async () => {
+test('interface carrega candles, troca período e solicita histórico anterior', async context => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
   const { window } = dom;
+  context.after(() => window.close());
   Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return this.classList.contains('option-point-box') ? 120 : 0; } });
   Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList.contains('option-point-box') ? 60 : 0; } });
   const style = window.document.createElement('style');
@@ -29,8 +30,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   };
   Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
   const requests = [];
+  const volumeRequests = [];
   const optionRequests = [];
   const batches = [];
+  const volumeBatches = [];
   const updates = [];
   const chartOptions = [];
   const initialChartOptions = [];
@@ -52,6 +55,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     getRange() { return range; },
     setRange(value) { range = value; },
     setData(value) { batches.push(value); },
+    setVolumeData(value) { volumeBatches.push(value); },
     applyOptions(value) { chartOptions.push(value); },
     createOptions(value) { initialChartOptions.push(value); },
   };
@@ -73,15 +77,17 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     const params = new URL(url, 'http://localhost').searchParams;
     const resolution = params.get('resolution');
     const before = params.get('before');
-    requests.push({ resolution, before });
+    if (params.get('limit') === '2') volumeRequests.push({ resolution, before });
+    else requests.push({ resolution, before });
     const step = resolution === '1D' ? 86400 : 3600;
     const time = before ? Number(before) - step : resolution === '1D' ? daily : hourly;
-    return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11 }, { time, open: 10, high: 12, low: 9, close: 11 }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
+    const volumeExtra = params.get('limit') === '2' ? 10 : 0;
+    return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11, volume: 100 + volumeExtra }, { time, open: 10, high: 12, low: 9, close: 11, volume: 200 + volumeExtra }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
   };
   globalThis.__chartTest.update = value => updates.push(value);
   let priceRange = { from: 0, to: 300 };
-  globalThis.__chartTest.priceScale = () => ({ getVisibleRange: () => priceRange, setVisibleRange: value => { priceRange = value; }, options: () => ({ autoScale: false }), setAutoScale: () => {} });
-  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export const LineSeries = {}; export function createChart(element, options) { globalThis.__chartTest.createOptions(options); return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},priceScale:globalThis.__chartTest.priceScale,addSeries(definition){if(definition===LineSeries)return {setData(){}};return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {coordinateToLogical(x){return globalThis.__chartTest.mapX ? Math.round(x / 10) : (globalThis.__chartTest.logical ?? 3)},logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
+  globalThis.__chartTest.priceScale = () => ({ applyOptions() {}, getVisibleRange: () => priceRange, setVisibleRange: value => { priceRange = value; }, options: () => ({ autoScale: false }), setAutoScale: () => {} });
+  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export const HistogramSeries = {}; export const LineSeries = {}; export function createChart(element, options) { globalThis.__chartTest.createOptions(options); return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},priceScale:globalThis.__chartTest.priceScale,addSeries(definition){if(definition===LineSeries)return {setData(){}};if(definition===HistogramSeries)return {setData:globalThis.__chartTest.setVolumeData};return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {coordinateToLogical(x){return globalThis.__chartTest.mapX ? Math.round(x / 10) : (globalThis.__chartTest.logical ?? 3)},logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{ name: 'chart-mock', setup(builder) { builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'chart', namespace: 'mock' })); builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: chartModule, loader: 'js' })); } }] });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -93,6 +99,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 20)); });
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
+  assert.deepEqual(volumeBatches.at(-1).map(({ time, value }) => ({ time, value })), [{ time: daily - 86400, value: 100 }, { time: daily, value: 200 }]);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
   await act(async () => { for (const socket of sockets.filter(item => item.url.includes('www.deribit.com'))) socket.onopen(); });
   const tickerSocket = sockets.find(socket => socket.sent.some(message => message.params?.channels?.includes('ticker.BTC-PERPETUAL.100ms')));
@@ -383,6 +390,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].first.price, 18);
   assert.equal(persisted.drawings[0].second.price, secondPrice);
+  assert.equal(window.document.querySelector('.drawing-settings'), null);
+  await act(async () => { pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 18); pointer(drawingLayer, 'pointerup', 10, 18); });
   const styleButton = window.document.querySelector('[aria-label="Tipo de linha"]');
   await act(async () => styleButton.click());
   const options = window.document.querySelectorAll('[role="menuitemradio"]');
@@ -394,7 +403,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(window.document.querySelectorAll('.drawing-color-swatches button').length, 12);
   assert.equal(window.document.querySelectorAll('.drawing-gray-swatches button').length, 6);
   await act(async () => window.document.querySelector('[aria-label="Cor #ff0000"]').click());
-  const opacity = window.document.querySelector('[aria-label="Opacidade do desenho"]');
+  const opacity = window.document.querySelector('[aria-label="Opacidade dos desenhos selecionados"]');
   await act(async () => Simulate.change(opacity, { target: { value: '45' } }));
   assert.equal(window.document.querySelector('[aria-label="Opacidade em porcentagem"]').value, '45');
   assert.equal(window.document.querySelector('.drawing-layer > g').getAttribute('stroke-opacity'), '0.45');
@@ -428,8 +437,15 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(chartOptions.at(-1).timeScale.tickMarkFormatter(exampleTime, 3), '01:00');
   const chartSocket = sockets.findLast(socket => socket.url.includes('www.deribit.com'));
   await act(async () => chartSocket.onopen());
-  await act(async () => chartSocket.onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
+  await act(async () => chartSocket.onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13, volume: 3 } } }) }));
   assert.equal(updates.at(-1).close, 13);
+  assert.deepEqual(volumeRequests, [{ resolution: '1D', before: null }]);
+  assert.equal(volumeBatches.at(-1).at(-1).value, 210);
+  assert.equal(batches.at(-1).at(-1).close, 13);
+  assert.equal(updates.at(-1).volume, 200);
+  await act(async () => chartSocket.onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13, volume: 4 } } }) }));
+  assert.equal(volumeRequests.length, 1);
+  assert.equal(updates.at(-1).volume, 210);
   assert.match(window.document.body.textContent, /Ao vivo/);
   assert.equal(window.document.querySelector('footer'), null);
   const connection = window.document.querySelector('.chart-area .status-indicators .connection');
@@ -447,10 +463,13 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(persisted.drawings.length, 4);
   assert.ok(persisted.revision > revisionBeforePeriodChange);
   assert.equal(batches.at(-1).at(-1).time, hourly);
+  assert.deepEqual(volumeBatches.at(-1).map(item => item.time), [hourly - 3600, hourly]);
   range = { from: 10, to: 50 };
   await act(async () => listener());
   assert.deepEqual(requests.at(-1), { resolution: '1H', before: String(hourly - 3600) });
   assert.deepEqual(batches.at(-1).map(item => item.time), [hourly - 10800, hourly - 7200, hourly - 3600, hourly]);
+  assert.deepEqual(volumeBatches.at(-1).map(item => item.time), [hourly - 10800, hourly - 7200, hourly - 3600, hourly]);
+  assert.deepEqual(volumeBatches.at(-1).map(item => item.value), [100, 200, 100, 200]);
   assert.deepEqual(range, { from: 12, to: 52 });
   const realTimeout = window.setTimeout;
   let reconnect;
@@ -524,7 +543,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(persisted.drawings[0].first.price, beforeMove + 5);
   await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, beforeMove + 5));
   await act(async () => window.document.querySelector('[aria-label="Cor do desenho"]').click());
-  const rangeInput = window.document.querySelector('[aria-label="Opacidade do desenho"]');
+  const rangeInput = window.document.querySelector('[aria-label="Opacidade dos desenhos selecionados"]');
   const beforeOpacity = persisted.drawings[0].opacity;
   await act(async () => { pointer(rangeInput, 'pointerdown', 10, 10); Simulate.change(rangeInput, { target: { value: '50' } }); Simulate.change(rangeInput, { target: { value: '60' } }); pointer(rangeInput, 'pointerup', 10, 10); await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].opacity, 60);

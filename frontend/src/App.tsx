@@ -348,6 +348,8 @@ export default function App() {
     let unsubscribe: (() => void) | null = null;
     let retryTimer: number | undefined;
     let attempts = 0;
+    let volumePending = false;
+    let volumeRequestedAt = 0;
     pendingRef.current = false;
     pageRef.current = null;
     setPage(null);
@@ -361,6 +363,28 @@ export default function App() {
       if (controller.signal.aborted) return;
       attempts += 1;
       retryTimer = window.setTimeout(() => { void connect(); }, Math.min(30000, 2000 * 2 ** Math.min(attempts - 1, 4)));
+    };
+    const refreshVolume = async () => {
+      if (volumePending || Date.now() - volumeRequestedAt < 5000) return;
+      volumePending = true;
+      volumeRequestedAt = Date.now();
+      const snapshot = snapshotGeneration.current;
+      try {
+        // Include the preceding candle to finalize its volume after a rollover.
+        const recent = await candles(resolution, controller.signal, undefined, undefined, 2);
+        if (controller.signal.aborted || generation.current !== current || snapshotGeneration.current !== snapshot) return;
+        const volumes = new Map(recent.candles.filter(candle => Number.isFinite(candle.volume) && candle.volume! >= 0).map(candle => [candle.time, candle.volume!]));
+        let changed = false;
+        const next = dataRef.current.map(candle => {
+          const volume = volumes.get(candle.time);
+          if (volume === undefined || volume === candle.volume) return candle;
+          changed = true;
+          return { ...candle, volume };
+        });
+        if (changed) { dataRef.current = next; setData(next); }
+      } catch {
+        // Keep the last known totals and the price stream; retry on a later tick.
+      } finally { volumePending = false; }
     };
     const connect = async () => {
       try {
@@ -390,6 +414,7 @@ export default function App() {
             setData(next);
             setLastUpdate(Date.now());
             attempts = 0;
+            if (minute.volume !== undefined) void refreshVolume();
             return true;
           },
           onStatus: setConnection,

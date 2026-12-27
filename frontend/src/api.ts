@@ -107,8 +107,8 @@ export interface Page {
 }
 export class DataChanged extends Error {}
 
-export async function candles(resolution: Resolution, signal: AbortSignal, before?: number, version?: string): Promise<Page> {
-  const params = new URLSearchParams({ resolution, limit: '2000' });
+export async function candles(resolution: Resolution, signal: AbortSignal, before?: number, version?: string, limit = 2000): Promise<Page> {
+  const params = new URLSearchParams({ resolution, limit: String(limit) });
   if (before !== undefined) params.set('before', String(before));
   if (version !== undefined) params.set('version', version);
   const endpoint = version && !version.startsWith('deribit:') ? 'candles' : 'live-candles';
