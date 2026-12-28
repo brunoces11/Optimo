@@ -1,6 +1,6 @@
 import type { Resolution } from './api';
 
-type Contract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string };
+type Contract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; expiration_timestamp?: number };
 export type HistoricalContract = Contract & { state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null; candle_version?: 1 };
 export type ScenarioReference = {
   time: number; index: number; perpetual: number; forward: number; iv_decimal: number; basis: number;
