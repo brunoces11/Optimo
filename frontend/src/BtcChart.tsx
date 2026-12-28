@@ -7,6 +7,13 @@ import { formatBtc } from './formatBtc';
 
 const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const optionPriceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 });
+const groupContractsByExpiry = <T extends { expiration_timestamp?: number }>(contracts: T[]) => contracts.reduce((groups, contract) => {
+  const timestamp = typeof contract.expiration_timestamp === 'number' && Number.isFinite(contract.expiration_timestamp) ? contract.expiration_timestamp : null;
+  const group = groups.find(item => item.timestamp === timestamp);
+  if (group) group.contracts.push(contract);
+  else groups.push({ timestamp, contracts: [contract] });
+  return groups;
+}, [] as { timestamp: number | null; contracts: T[] }[]).sort((a, b) => a.timestamp === null ? 1 : b.timestamp === null ? -1 : a.timestamp - b.timestamp);
 const selectedDrawingColor = (color: string) => {
   const hex = color.replace(/^#/, '');
   const normalized = hex.length === 3 ? [...hex].map(value => value + value).join('') : hex;
@@ -472,29 +479,28 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     </svg>
     <div className="option-point-layer">{projectedPoints.map(position => {
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
-      const expiries = [...new Set(point.contracts.map(contract => contract.expiration_timestamp).filter((timestamp): timestamp is number => typeof timestamp === 'number' && Number.isFinite(timestamp)))].sort((a, b) => a - b);
-      const expiryLabel = expiries.length ? expiries.map(timestamp => new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short' }).format(new Date(timestamp))).join(' · ') : 'indisponível';
+      const expiryLabel = (timestamp: number | null) => timestamp === null ? 'indisponível' : new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short' }).format(new Date(timestamp));
       return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y, zIndex: pointOrder[point.id] ?? 0 }}>
         <span className="option-point-dot" />
         <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} className={`option-point-box${point.kind === 'projection' ? ' projection' : ''}${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }} style={{ left: position.left, top: position.top, maxWidth: Math.max(0, (pane?.width ?? 0) - 20) }}>
           <div className="option-point-content" style={{ maxHeight: Math.max(0, Math.min(190, (pane?.height ?? 0) - 22)) }} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }}>
             {point.kind === 'projection' ? <>
-              <table aria-label="Estimativas dos contratos em BTC"><thead><tr><th colSpan={3}>Venc. {expiryLabel}</th></tr></thead><tbody>{point.contracts.map(contract => {
+              <table aria-label="Estimativas dos contratos em BTC">{groupContractsByExpiry(point.contracts).map(group => <tbody key={group.timestamp ?? 'unknown'}><tr><th colSpan={3}>Venc. {expiryLabel(group.timestamp)}</th></tr>{group.contracts.map(contract => {
                 const title = contract.reference ? `${contract.instrument_name} · referência ${new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(contract.reference.time * 1000))} · base forward/índice constante` : contract.reason ?? 'Calculando com referências da Deribit';
                 const mark = contract.reference?.current_mark_btc;
                 const trend = contract.state === 'ok' && contract.estimate_btc !== null && mark != null
                   ? contract.estimate_btc > mark ? 'up' : contract.estimate_btc < mark ? 'down' : 'flat'
                   : 'unknown';
                 return <tr key={contract.instrument_name} title={title}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td className={trend === 'up' ? 'option-projection-up' : trend === 'down' ? 'option-projection-down' : undefined} aria-label="Valor estimado em BTC">{trend === 'up' && <span aria-hidden="true">▲ </span>}{trend === 'down' && <span aria-hidden="true">▼ </span>}{contract.state === 'ok' && contract.estimate_btc !== null ? formatBtc(contract.estimate_btc) : contract.state === 'loading' ? '…' : '—'}</td></tr>;
-              })}</tbody></table>
-            </> : <table aria-label="Máximas e mínimas dos contratos"><thead><tr><th colSpan={4}>Venc. {expiryLabel}</th></tr></thead><tbody>{point.contracts.map(contract => {
+              })}</tbody>)}</table>
+            </> : <table aria-label="Máximas e mínimas dos contratos">{groupContractsByExpiry(point.contracts).map(group => <tbody key={group.timestamp ?? 'unknown'}><tr><th colSpan={4}>Venc. {expiryLabel(group.timestamp)}</th></tr>{group.contracts.map(contract => {
               const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';
               const format = (value: number) => contract.quote_currency === 'BTC' ? formatBtc(value) : optionPriceFormatter.format(value);
               const high = contract.state === 'ok' && contract.high !== null ? format(contract.high) : fallback;
               const low = contract.state === 'ok' && contract.low !== null ? format(contract.low) : fallback;
               const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem dados históricos para este candle' : `Máxima e mínima do candle em ${contract.quote_currency}`;
               return <tr key={contract.instrument_name} title={`${contract.instrument_name} · ${status}`}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label={`Máxima ${high}`}><span className="option-high" aria-hidden="true">▲</span> {high}</td><td aria-label={`Mínima ${low}`}><span className="option-low" aria-hidden="true">▼</span> {low}</td></tr>;
-            })}</tbody></table>}
+            })}</tbody>)}</table>}
           </div>
           {selectedId === point.id && <button type="button" className="option-point-close" aria-label="Excluir card" title="Excluir card" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onDeleteOptionPoint(point.id); }}>×</button>}
         </div>

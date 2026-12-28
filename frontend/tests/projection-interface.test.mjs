@@ -82,8 +82,8 @@ test('clique futuro projeta os contratos, cancela exclusões e restaura resultad
   assert.ok(projectionCards.every(card => !card.querySelector('.option-scenario-heading')));
   assert.ok(projectionCards.every(card => !card.textContent.includes('BTC hipotético:')));
   assert.ok(projectionCards.every(card => !card.textContent.includes('IV')));
-  assert.ok(projectionCards.every(card => [...card.querySelectorAll('tbody tr')].every(row => !row.title.includes('IV'))));
-  assert.ok(projectionCards.every(card => [...card.querySelectorAll('tbody tr')].every(row => row.cells.length === 3)));
+  assert.ok(projectionCards.every(card => [...card.querySelectorAll('tbody tr:not(:first-child)')].every(row => !row.title.includes('IV'))));
+  assert.ok(projectionCards.every(card => [...card.querySelectorAll('tbody tr:not(:first-child)')].every(row => row.cells.length === 3)));
   const values = [...window.document.querySelectorAll('[aria-label="Valor estimado em BTC"]')];
   assert.deepEqual(values.map(cell => cell.textContent), ['▼ 0,0045', '▲ 0,0123']);
   assert.deepEqual(values.map(cell => cell.className), ['option-projection-down', 'option-projection-up']);

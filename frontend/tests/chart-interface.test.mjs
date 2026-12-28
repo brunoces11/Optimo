@@ -218,8 +218,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
   assert.equal(window.document.querySelectorAll('.option-point').length, 2);
   let cards = [...window.document.querySelectorAll('.option-point-box')];
-  assert.equal(cards[0].querySelector('thead th').textContent, 'Venc. 26/12/2026');
-  assert.deepEqual([...cards[0].querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ 0,1250', '▼ 0,0125'], ['P', '20.000', '▲ 0,1250', '▼ 0,0125']]);
+  assert.deepEqual([...cards[0].querySelectorAll('tbody')].map(group => [group.querySelector('th').textContent, ...[...group.querySelectorAll('tr:not(:first-child)')].map(row => [...row.cells].map(cell => cell.textContent.trim()))]), [['Venc. 26/12/2026', ['C', '20.000', '▲ 0,1250', '▼ 0,0125'], ['P', '20.000', '▲ 0,1250', '▼ 0,0125']]]);
   assert.equal(optionRequests.length, 2);
   assert.ok(optionRequests.every(request => request.start === daily && request.resolution === '1D'));
   const addPointButton = expiryMenu.querySelector('[aria-label="Adicionar pontos ao gráfico"]');
