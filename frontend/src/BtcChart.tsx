@@ -155,11 +155,25 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const blockVolumeDoubleClick = (event: MouseEvent) => {
       if (isVolumeAxis(event)) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
+    const zoomPriceWithWheel = (event: WheelEvent) => {
+      if (!event.deltaY) return;
+      const scale = chart.priceScale('right');
+      const range = scale.getVisibleRange() ?? lastPriceRange.current;
+      if (!range) return;
+      const bounds = element.getBoundingClientRect();
+      const pointerPrice = series.coordinateToPrice(event.clientY - bounds.top);
+      const anchor = pointerPrice ?? (range.from + range.to) / 2;
+      const factor = Math.exp(Math.max(-100, Math.min(100, event.deltaY)) * 0.001);
+      frozeFuturePrice.current = false;
+      scale.setAutoScale(false);
+      scale.setVisibleRange({ from: anchor + (range.from - anchor) * factor, to: anchor + (range.to - anchor) * factor });
+    };
     element.addEventListener('pointerdown', startVolumeDrag, true);
     element.addEventListener('pointermove', moveVolumeDrag, true);
     element.addEventListener('pointerup', endVolumeDrag, true);
     element.addEventListener('pointercancel', endVolumeDrag, true);
     element.addEventListener('dblclick', blockVolumeDoubleClick, true);
+    element.addEventListener('wheel', zoomPriceWithWheel, { passive: true });
     // Only times: no prices or OHLC are manufactured for future navigation.
     const future = chart.addSeries(LineSeries, { visible: false, priceScaleId: 'future-time', lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null });
     futureSeriesRef.current = future;
@@ -251,6 +265,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       element.removeEventListener('pointerup', endVolumeDrag, true);
       element.removeEventListener('pointercancel', endVolumeDrag, true);
       element.removeEventListener('dblclick', blockVolumeDoubleClick, true);
+      element.removeEventListener('wheel', zoomPriceWithWheel);
       window.cancelAnimationFrame(frame);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();

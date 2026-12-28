@@ -100,6 +100,11 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.deepEqual(volumeBatches.at(-1).map(({ time, value }) => ({ time, value })), [{ time: daily - 86400, value: 100 }, { time: daily, value: 200 }]);
+  const initialPriceSpan = priceRange.to - priceRange.from;
+  await act(async () => window.document.querySelector('.chart-inner').dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: -100, clientY: 150 })));
+  assert.ok(priceRange.to - priceRange.from < initialPriceSpan);
+  await act(async () => window.document.querySelector('.chart-inner').dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: 100, clientY: 150 })));
+  assert.ok(Math.abs(priceRange.to - priceRange.from - initialPriceSpan) < 0.001);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
   await act(async () => { for (const socket of sockets.filter(item => item.url.includes('www.deribit.com'))) socket.onopen(); });
   const tickerSocket = sockets.find(socket => socket.sent.some(message => message.params?.channels?.includes('ticker.BTC-PERPETUAL.100ms')));
