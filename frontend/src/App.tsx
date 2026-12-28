@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import BtcChart from './BtcChart';
+import BacktestScreen from './BacktestScreen';
 import OptionsPanel from './OptionsPanel';
 import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type OptionSession, type Page, type Resolution, type DrawingTool, type Drawing, type ChartCandle } from './api';
 import { restoreOptionPoints, type OptionPoint, type OptionPointDraft } from './optionPoints';
@@ -101,6 +102,7 @@ function BitcoinQuote() {
 }
 
 export default function App() {
+  const [backtestOpen, setBacktestOpen] = useState(false);
   const [initialOptions] = useState(readOptionSession);
   const [initialSnapshot] = useState(readOptionSnapshot);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
@@ -542,7 +544,9 @@ export default function App() {
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}{layoutMessage === 'Não foi possível carregar o layout.' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</span>}
       <OptionsPanel />
+      <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}>{backtestOpen ? 'Backtest · ativo' : 'Backtest'}</button>
     </header>
+    {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
         <div className="period-list" role="group" aria-label="Período do gráfico">
@@ -597,5 +601,6 @@ export default function App() {
       <button type="button" aria-pressed={timeZone === 'America/Sao_Paulo'} onClick={() => { updateLayout({ time_zone: 'America/Sao_Paulo' }); timezoneDialog.current?.close(); }}>Brasil · Brasília / Rio de Janeiro</button>
       <form method="dialog"><button type="submit">Fechar</button></form>
     </dialog>
+    </>}
   </main>;
 }
