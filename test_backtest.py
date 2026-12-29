@@ -1,13 +1,17 @@
 import tempfile
+import io
+import json
 import unittest
+from decimal import Decimal
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 import backtest_store
 import backtest_data
-from backtest_engine import atr, rsi, strategy_signal, validate_candle
-from backtest_runner import _margin_rate, _metrics, _new_checkpoint, _process_page
+from backtest_engine import OPTION_STRUCTURES, atr, rsi, strategy_signal, validate_candle
+from backtest_runner import (BacktestWorker, _close_options, _margin_rate, _metrics,
+                             _new_checkpoint, _open_options, _process_page, _select_option_legs)
 from backtest_service import catalog, normalize_config
 
 
@@ -86,6 +90,39 @@ class BacktestEngineTests(unittest.TestCase):
         self.assertFalse(result['metrics_available'])
         self.assertTrue(result['realized_pnl_available'])
         self.assertEqual(result['realized_pnl_quote'], 15)
+
+    def test_missing_final_mark_is_not_replaced_by_an_earlier_equity(self):
+        state = _new_checkpoint(self.config)
+        state['initial_equity_quote'] = '100'
+        result = _metrics(state, self.config, [{'equity_quote': 120}, {'equity_quote': None}], [])
+        self.assertIsNone(result['total_return_pct'])
+        self.assertIsNone(result['net_pnl_quote'])
+        self.assertFalse(result['return_available'])
+
+    def test_known_endpoints_allow_return_but_not_drawdown_through_mark_gaps(self):
+        state = _new_checkpoint(self.config)
+        state['initial_equity_quote'] = '100'
+        state['metrics_valid'] = False
+        state['warnings'] = ['mark_stale_or_missing']
+        result = _metrics(state, self.config,
+                          [{'equity_quote': 100}, {'equity_quote': None}, {'equity_quote': 120}], [])
+        self.assertAlmostEqual(result['total_return_pct'], 20)
+        self.assertEqual(result['net_pnl_quote'], 20)
+        self.assertTrue(result['return_available'])
+        self.assertIsNone(result['max_drawdown_pct'])
+        self.assertFalse(result['drawdown_available'])
+
+    def test_unknown_execution_data_still_prevents_a_conclusive_return(self):
+        state = _new_checkpoint(self.config)
+        state['initial_equity_quote'] = '100'
+        state['metrics_valid'] = False
+        for warning in ('option_entry_trade_data_unavailable_or_missing',
+                        'option_exit_trade_data_unavailable_or_missing'):
+            with self.subTest(warning=warning):
+                state['warnings'] = [warning]
+                result = _metrics(state, self.config, [{'equity_quote': 120}], [])
+                self.assertIsNone(result['total_return_pct'])
+                self.assertFalse(result['return_available'])
 
     def test_missing_candle_volume_is_not_assumed_tradable(self):
         with self.assertRaisesRegex(ValueError, 'volume'):
@@ -291,6 +328,174 @@ class BacktestOptionsExecutionTests(unittest.TestCase):
         self.assertEqual(state['counts']['unfilled_option_data'], 0)
         self.assertIsNotNone(state['pending'])
         self.assertFalse(state['metrics_valid'])
+
+
+class BacktestOptionDataRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / 'backtest.sqlite3'
+        backtest_store.initialize(self.path)
+        self.start = 1_700_000_000 // 900 * 900_000
+
+    def test_invalid_option_prices_are_missing_and_never_cached_as_fills(self):
+        # Reproduz a Deribit: OHLC zero com e sem volume, além de OHLC incoerente.
+        response = {'status': 'ok', 'ticks': [self.start + i * 900_000 for i in range(5)],
+                    'open': [0, 0, .1, .1, .1], 'high': [0, 0, .1, .1, .1],
+                    'low': [0, 0, .1, .2, .1], 'close': [0, 0, .1, .1, .1],
+                    'volume': [1000, 0, 0, 1, 2]}
+        with patch('backtest_data._request', return_value=response):
+            page = backtest_data._chart_page('options', 'BTC-29DEC23-100000-P', '15M',
+                self.start, self.start + 5 * 900_000, db_path=self.path)
+        self.assertEqual([bar['time'] * 1000 for bar in page['candles']],
+                         [self.start + 2 * 900_000, self.start + 4 * 900_000])
+        self.assertIn('excluded_invalid_ohlc:3', page['version'])
+        with patch('backtest_data._request', side_effect=AssertionError('Cache não reutilizado')):
+            cached = backtest_data._chart_page('options', 'BTC-29DEC23-100000-P', '15M',
+                self.start, self.start + 5 * 900_000, db_path=self.path)
+        self.assertEqual(cached['candles'], page['candles'])
+
+    def test_zero_spot_price_still_rejects_the_base_series(self):
+        response = {'status': 'ok', 'ticks': [self.start], 'open': [0], 'high': [0],
+                    'low': [0], 'close': [0], 'volume': [1]}
+        with patch('backtest_data._request', return_value=response):
+            with self.assertRaises(backtest_data.DataUnavailable):
+                backtest_data._chart_page('spot', 'BTC_USDC', '15M', self.start,
+                    self.start + 900_000, db_path=self.path)
+
+    def test_retryable_rpc_errors_retry_without_treating_them_as_empty_data(self):
+        for code in (10028, 10040, 10047, 13028):
+            with self.subTest(code=code):
+                responses = [io.StringIO(json.dumps({'error': {'code': code, 'message': 'retry'}})),
+                             io.StringIO(json.dumps({'result': {'status': 'ok'}}))]
+                with patch('backtest_data.urlopen', side_effect=responses) as request, \
+                     patch('backtest_data.time.sleep'):
+                    result = backtest_data._request('get_tradingview_chart_data', {})
+                self.assertEqual(result, {'status': 'ok'})
+                self.assertEqual(request.call_count, 2)
+
+    def test_nonretryable_rpc_error_retains_the_api_code(self):
+        response = io.StringIO(json.dumps({'error': {'code': -32602, 'message': 'invalid params'}}))
+        with patch('backtest_data.urlopen', return_value=response) as request, \
+             patch('backtest_data.time.sleep'):
+            with self.assertRaisesRegex(backtest_data.DataUnavailable, '-32602'):
+                backtest_data._request('get_tradingview_chart_data', {})
+        self.assertEqual(request.call_count, 1)
+
+
+class BacktestAllOptionPresetsTests(unittest.TestCase):
+    def setUp(self):
+        self.start = 1_700_000_000 // 900 * 900_000
+        self.expiry = self.start + 30 * 86_400_000
+
+    def config(self, structure, currency):
+        return normalize_config({'asset': 'options', 'resolution': '15M',
+            'start_ms': self.start, 'end_ms': self.start + 8 * 900_000,
+            'strategy_id': 'support_breakout', 'params': {'window': 3, 'atr_period': 2},
+            'option_structure': structure, 'settlement_currency': currency})
+
+    def universe(self, currency):
+        prefix = 'BTC' if currency == 'BTC' else 'BTC_USDC'
+        return [{'instrument_name': f'{prefix}-29DEC23-{strike}-{suffix}',
+                 'observed_ms': self.start - 1, 'expiration_ms': self.expiry,
+                 'strike': strike, 'option_type': side, 'settlement_currency': currency,
+                 'contract_size': 1 if currency == 'BTC' else .01,
+                 'creation_timestamp': self.start - 1, 'expiration_timestamp': self.expiry}
+                for strike in range(70, 121, 5) for side, suffix in [('put', 'P'), ('call', 'C')]]
+
+    def test_all_six_presets_in_both_currencies_select_fill_and_close(self):
+        for structure, spec in OPTION_STRUCTURES.items():
+            for currency in ('BTC', 'USDC'):
+                with self.subTest(preset=structure, currency=currency):
+                    config = self.config(structure, currency)
+                    universe = self.universe(currency)
+                    metadata = {leg['instrument_name']: leg for leg in universe}
+                    legs = _select_option_legs(config, universe, metadata, 100,
+                                               self.start, self.start + 900_000)
+                    self.assertIsNotNone(legs)
+                    self.assertEqual(len(legs), len(spec['legs']))
+                    self.assertEqual([leg['signed_contracts'] for leg in legs],
+                                     [leg['position'] for leg in spec['legs']])
+                    for i, leg in enumerate(legs):
+                        for j, previous in enumerate(legs[:i]):
+                            if spec['legs'][i]['side'] == spec['legs'][j]['side']:
+                                self.assertEqual(leg['strike'] > previous['strike'],
+                                    spec['legs'][i]['moneyness_pct'] > spec['legs'][j]['moneyness_pct'])
+                    state, trades = _new_checkpoint(config), []
+                    opening = [{'open': .01 if currency == 'BTC' else 1} for _ in legs]
+                    bar = {'time': self.start // 1000, 'open': 100}
+                    self.assertTrue(_open_options(state, config, bar, legs, opening,
+                                                  Decimal(100), {}, trades))
+                    closing = [{'open': .02 if currency == 'BTC' else 2} for _ in legs]
+                    self.assertTrue(_close_options(state, config, bar, closing,
+                                                    'test_exit', Decimal(100), trades))
+                    expected = sum(Decimal(leg['signed_contracts']) * Decimal(str(leg['contract_size']))
+                                   * (Decimal(str(exit_bar['open'])) - Decimal(str(entry['open'])))
+                                   for leg, entry, exit_bar in zip(legs, opening, closing))
+                    self.assertEqual(Decimal(trades[-1]['pnl_native']), expected)
+                    self.assertIsNone(state['position'])
+
+    def test_sparse_strike_grid_cannot_invert_a_bear_call_spread(self):
+        config = self.config('bear_call_spread', 'BTC')
+        universe = [leg for leg in self.universe('BTC')
+                    if leg['option_type'] == 'call' and leg['strike'] in (100, 110)]
+        metadata = {leg['instrument_name']: leg for leg in universe}
+        self.assertIsNone(_select_option_legs(config, universe, metadata, 108,
+                                             self.start, self.start + 900_000))
+
+    def test_official_expiry_clears_a_pending_exit(self):
+        config = self.config('long_put', 'BTC')
+        state = _new_checkpoint(config)
+        leg = {**self.universe('BTC')[0], 'signed_contracts': 1,
+               'expiration_ms': self.start, 'expiration_timestamp': self.start}
+        _open_options(state, config, {'time': self.start // 1000, 'open': 100},
+                      [leg], [{'open': .01}], Decimal(100), {}, [])
+        state['pending'] = {'kind': 'options', 'action': 'exit_short', 'reason': 'maximum_holding_time'}
+        bar = {'time': self.start // 1000, 'open': 100, 'high': 101,
+               'low': 99, 'close': 100, 'volume': 1}
+        with patch('backtest_data.delivery_price', return_value=100):
+            _, trades, stopped = _process_page({}, config, [bar], state, [], {}, {})
+        self.assertFalse(stopped)
+        self.assertIsNone(state['pending'])
+        self.assertIsNone(state['position'])
+        self.assertEqual(trades[0]['status'], 'settled')
+
+
+class BacktestWorkerProgressTests(unittest.TestCase):
+    def test_progress_uses_the_full_period_across_month_boundaries(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            path = str(Path(directory) / 'backtest.sqlite3')
+            backtest_store.initialize(path)
+            start = int(datetime(2025, 1, 31, tzinfo=timezone.utc).timestamp() * 1000)
+            config = normalize_config({'asset': 'spot', 'strategy_id': 'support_breakout',
+                                       'start_ms': start, 'end_ms': start + 3 * 86_400_000})
+            backtest_store.create_run('months', config, path=path)
+            worker = BacktestWorker(path)
+            generation = backtest_store.acquire_lease(worker.owner, path=path)
+            run = backtest_store.claim_next(worker.owner, generation, path=path)
+            def pages(market, instrument, resolution, begin, end, **kwargs):
+                bars = [{'time': t // 1000, 'open': 100, 'high': 101,
+                         'low': 99, 'close': 100, 'volume': 1}
+                        for t in range(begin, end, 900_000)]
+                yield begin, end, {'status': 'ok', 'candles': bars}
+            with patch('backtest_data.iter_candle_pages', side_effect=pages), \
+                 patch('backtest_store.save_checkpoint', wraps=backtest_store.save_checkpoint) as save:
+                worker._process(run, generation)
+            progress = [call.kwargs['progress'] for call in save.call_args_list]
+            self.assertEqual(progress, [1 / 3, 1, 1])
+
+    def test_network_work_is_wrapped_by_an_independent_lease_heartbeat(self):
+        worker = BacktestWorker('unused.sqlite3')
+        with patch('backtest_runner.threading.Event') as event_type, \
+             patch('backtest_runner.threading.Thread') as thread_type, \
+             patch('backtest_store.heartbeat_lease', return_value=True) as renew:
+            event_type.return_value.wait.side_effect = [False, True]
+            with worker._lease_heartbeat(7):
+                target = thread_type.call_args.kwargs['target']
+                target()
+            renew.assert_called_once_with(worker.owner, 7, path='unused.sqlite3')
+            thread_type.return_value.start.assert_called_once()
+            event_type.return_value.set.assert_called_once()
 
 
 if __name__ == '__main__':

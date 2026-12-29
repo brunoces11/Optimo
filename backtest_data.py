@@ -24,6 +24,7 @@ PUBLIC_URL = 'https://www.deribit.com/api/v2/public/'
 PAGE_CANDLES = 2000
 MAX_RETRIES = 3
 REQUEST_TIMEOUT = 20
+_TRANSIENT_ERRORS = {10028, 10040, 10047, 13028}
 _request_lock = threading.Lock()
 _last_request = 0.0
 _OPTION_NAME = re.compile(r'^(?:BTC(?:_USDC)?)-(?P<expiry>\d{1,2}[A-Z]{3}\d{2})-(?P<strike>\d+(?:\.\d+)?)-(?P<side>[PC])$')
@@ -50,6 +51,13 @@ def _request(method: str, params: dict[str, Any]) -> Any:
         try:
             with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
                 payload = json.load(response)
+            if isinstance(payload, dict) and isinstance(payload.get('error'), dict):
+                error = payload['error']
+                last_error = DataUnavailable(f"Erro Deribit {method} ({error.get('code')}): {error.get('message', 'sem descrição')}.")
+                if error.get('code') in _TRANSIENT_ERRORS and attempt + 1 < MAX_RETRIES:
+                    time.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise last_error
             if not isinstance(payload, dict) or payload.get('error') is not None or 'result' not in payload:
                 raise DataUnavailable(f'Resposta Deribit inválida para {method}.')
             return payload['result']
@@ -110,6 +118,7 @@ def _chart_page(market: str, instrument: str, resolution: str,
         raise DataUnavailable(f'Volume histórico ausente ou desalinhado para {instrument}; execução não comprovada.')
     candles = []
     seen = set()
+    invalid_option_bars = 0
     for tick, open_, high, low, close, quantity in zip(*arrays, volume):
         if type(tick) is not int or tick % step_ms:
             raise DataUnavailable(f'Timestamp Deribit desalinhado para {instrument}.')
@@ -121,10 +130,18 @@ def _chart_page(market: str, instrument: str, resolution: str,
         values = [open_, high, low, close, quantity]
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in values):
             raise DataUnavailable(f'Valor não numérico no candle de {instrument}.')
-        if min(open_, high, low, close) <= 0 or quantity < 0:
+        if quantity < 0:
             raise DataUnavailable(f'OHLC ou volume fora do intervalo para {instrument}.')
-        candle = validate_candle({'time': tick // 1000, 'open': open_, 'high': high,
-                                  'low': low, 'close': close, 'volume': quantity})
+        try:
+            candle = validate_candle({'time': tick // 1000, 'open': open_, 'high': high,
+                                      'low': low, 'close': close, 'volume': quantity})
+        except ValueError as exc:
+            if market == 'spot':
+                raise DataUnavailable(f'OHLC inválido para {instrument}: {exc}') from exc
+            # A barra inválida permanece ausente: não executa nem marca posições,
+            # mesmo que a API informe volume. O worker registra a lacuna ao usá-la.
+            invalid_option_bars += 1
+            continue
         candles.append(candle)
     candles.sort(key=lambda bar: bar['time'])
     # A série-base spot deve ser contínua. Opções podem ter períodos sem barras,
@@ -135,6 +152,8 @@ def _chart_page(market: str, instrument: str, resolution: str,
                                            for i in range(1, len(candles))):
             raise DataUnavailable(f'Lacuna na série spot BTC_USDC em {start_ms}–{end_ms}; período rejeitado.')
     version = str(result.get('status')) + ':' + str(result.get('last') or result.get('instrument_name') or instrument)
+    if invalid_option_bars:
+        version += f':excluded_invalid_ohlc:{invalid_option_bars}'
     save_page(market=market, instrument=instrument, resolution=resolution,
               start_ms=start_ms, end_ms=end_ms, source='Deribit TradingView chart',
               status='ok', version=version, candles=candles, path=db_path)

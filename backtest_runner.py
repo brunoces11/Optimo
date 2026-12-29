@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import math
 import threading
 import time
 import uuid
-from typing import Any
+from typing import Any, Iterator
 
 import backtest_data as data
 import backtest_store as store
@@ -168,6 +169,15 @@ def _select_option_legs(config: dict[str, Any], universe: list[dict[str, Any]],
             selected_names = {item['instrument_name'] for item in selected}
             candidates = [item for item in eligible if item['expiration_ms'] == expiry
                           and item['option_type'] == side and item['instrument_name'] not in selected_names]
+            # A grade disponível não pode inverter o spread quando dois alvos
+            # arredondam para o mesmo strike. Mantém a ordem definida no preset.
+            for previous, previous_spec in zip(selected, structure['legs']):
+                if previous_spec['side'] != side:
+                    continue
+                if leg['moneyness_pct'] > previous_spec['moneyness_pct']:
+                    candidates = [item for item in candidates if item['strike'] > previous['strike']]
+                elif leg['moneyness_pct'] < previous_spec['moneyness_pct']:
+                    candidates = [item for item in candidates if item['strike'] < previous['strike']]
             if not candidates:
                 valid = False
                 break
@@ -468,6 +478,7 @@ def _process_page(run: dict[str, Any], config: dict[str, Any], bars: list[dict[s
                     state['error'] = f'Preço oficial de liquidação Deribit indisponível para {due}; posição preservada no checkpoint.'
                     return points, trades, True
                 _settle_options(state, position, settlement, due, trades)
+                state['pending'] = None
                 position = None
 
         pending = state.get('pending')
@@ -618,21 +629,28 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
     pnl = [float(trade.get('pnl_quote') or 0) for trade in closed]
     realized_pnl_available = bool(closed) and all(trade.get('pnl_quote') is not None for trade in closed)
     initial_equity = float(_d(state['initial_equity_quote'])) if state['initial_equity_quote'] is not None else None
-    final_equity = next((point['equity_quote'] for point in reversed(points) if point['equity_quote'] is not None), None)
+    # Retorno depende dos extremos, drawdown da trajetória inteira. Uma marca
+    # antiga nunca substitui a avaliação final de uma posição ainda aberta.
+    final_equity = points[-1]['equity_quote'] if points else None
     total_return = (final_equity / initial_equity - 1) if initial_equity not in (None, 0) and final_equity is not None else None
-    metrics_available = state['metrics_valid'] and initial_equity is not None and final_equity is not None
+    execution_unknown = any(warning in state['warnings'] for warning in (
+        'option_entry_trade_data_unavailable_or_missing', 'option_exit_trade_data_unavailable_or_missing'))
+    return_available = total_return is not None and not execution_unknown
+    drawdown_available = state['metrics_valid'] and return_available
     wins = sum(value > 0 for value in pnl)
-    return {'total_return_pct': total_return * 100 if metrics_available and total_return is not None else None,
-            'max_drawdown_pct': float(_d(state['max_drawdown']) * 100) if metrics_available else None,
+    return {'total_return_pct': total_return * 100 if return_available else None,
+            'max_drawdown_pct': float(_d(state['max_drawdown']) * 100) if drawdown_available else None,
             'closed_trades': len(closed), 'open_trades': sum(trade['status'] == 'open' for trade in trades),
             'win_rate_pct': wins / len(closed) * 100 if closed else None,
-            'net_pnl_quote': final_equity - initial_equity if metrics_available else None,
+            'net_pnl_quote': final_equity - initial_equity if return_available else None,
             'realized_pnl_quote': sum(pnl) if realized_pnl_available else None,
             'realized_pnl_available': realized_pnl_available,
             'fees_btc': float(_d(state['fees_btc'])), 'fees_quote': float(_d(state['fees_quote'])),
             'borrow_cost_quote': float(_d(state['borrow_cost_quote'])),
             'coverage': 'incomplete' if state['warnings'] else 'observed',
-            'metrics_available': metrics_available, 'warnings': list(state['warnings']),
+            'metrics_available': return_available and drawdown_available,
+            'return_available': return_available, 'drawdown_available': drawdown_available,
+            'warnings': list(state['warnings']),
             'counts': dict(state['counts']), 'native_balance_btc': float(_d(state['cash_btc'])),
             'native_balance_quote': float(_d(state['cash_quote'])),
             'risk_status': state['risk_status'], 'strategy_id': config['strategy_id'],
@@ -666,6 +684,29 @@ class BacktestWorker:
         # Poll interval stays short so the worker can honor pause and cancellation.
         return None
 
+    @contextmanager
+    def _lease_heartbeat(self, generation: int) -> Iterator[None]:
+        done = threading.Event()
+
+        def renew() -> None:
+            while not done.wait(10):
+                if self._stop.is_set():
+                    return
+                try:
+                    if not store.heartbeat_lease(self.owner, generation, path=self.db_path):
+                        return
+                except Exception:
+                    # A verificação de fencing continua obrigatória em cada gravação.
+                    return
+
+        thread = threading.Thread(target=renew, name='optimo-backtest-heartbeat', daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=1)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             generation = store.acquire_lease(self.owner, path=self.db_path)
@@ -680,7 +721,8 @@ class BacktestWorker:
                 self._stop.wait(self.poll_seconds)
                 continue
             try:
-                self._process(run, generation)
+                with self._lease_heartbeat(generation):
+                    self._process(run, generation)
             except Exception as exc:
                 current = store.get_run(run['id'], self.db_path)
                 if current and current['status'] in {'running', 'checking'}:
@@ -726,6 +768,7 @@ class BacktestWorker:
             _append_warning(state, 'margin_uses_btc_usdc_spot_proxy_and_does_not_reproduce_historical_liquidation')
         option_cache: dict[tuple[str, int, int], tuple[dict[int, dict[str, Any]], bool]] = {}
         start = config['start_ms']
+        test_start = start
         end = config['end_ms']
         step_ms = RESOLUTIONS[config['resolution']][1] * 1000
         cursor = state.get('cursor_ms')
@@ -747,13 +790,13 @@ class BacktestWorker:
                         option_cache, self.db_path)
                     if pending_settlement:
                         reason = state.pop('error', 'Preço oficial de liquidação indisponível.')
-                        progress = max(0, min(1, (state['cursor_ms'] - start + step_ms) / (end - start))) if state.get('cursor_ms') is not None else 0
+                        progress = max(0, min(1, (state['cursor_ms'] - test_start + step_ms) / (end - test_start))) if state.get('cursor_ms') is not None else 0
                         store.save_checkpoint(run['id'], self.owner, generation, status='paused',
                             progress=progress, cursor_ms=state.get('cursor_ms'), checkpoint=state,
                             points=points, trades=trades, error=reason, path=self.db_path)
                         return
                     cursor = state['cursor_ms']
-                    progress = max(0, min(1, (cursor - start + step_ms) / (end - start)))
+                    progress = max(0, min(1, (cursor - test_start + step_ms) / (end - test_start)))
                     current = store.get_run(run['id'], self.db_path)
                     if not current:
                         return
