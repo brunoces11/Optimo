@@ -616,6 +616,7 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
              trades: list[dict[str, Any]]) -> dict[str, Any]:
     closed = [trade for trade in trades if trade['status'] in {'closed', 'settled'}]
     pnl = [float(trade.get('pnl_quote') or 0) for trade in closed]
+    realized_pnl_available = bool(closed) and all(trade.get('pnl_quote') is not None for trade in closed)
     initial_equity = float(_d(state['initial_equity_quote'])) if state['initial_equity_quote'] is not None else None
     final_equity = next((point['equity_quote'] for point in reversed(points) if point['equity_quote'] is not None), None)
     total_return = (final_equity / initial_equity - 1) if initial_equity not in (None, 0) and final_equity is not None else None
@@ -626,7 +627,8 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
             'closed_trades': len(closed), 'open_trades': sum(trade['status'] == 'open' for trade in trades),
             'win_rate_pct': wins / len(closed) * 100 if closed else None,
             'net_pnl_quote': final_equity - initial_equity if metrics_available else None,
-            'realized_pnl_quote': sum(pnl) if metrics_available else None,
+            'realized_pnl_quote': sum(pnl) if realized_pnl_available else None,
+            'realized_pnl_available': realized_pnl_available,
             'fees_btc': float(_d(state['fees_btc'])), 'fees_quote': float(_d(state['fees_quote'])),
             'borrow_cost_quote': float(_d(state['borrow_cost_quote'])),
             'coverage': 'incomplete' if state['warnings'] else 'observed',

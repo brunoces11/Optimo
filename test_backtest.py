@@ -77,6 +77,16 @@ class BacktestEngineTests(unittest.TestCase):
         self.assertEqual(result['net_pnl_quote'], 20)
         self.assertEqual(result['realized_pnl_quote'], 15)
 
+    def test_realized_pnl_remains_available_when_option_marks_are_missing(self):
+        state = _new_checkpoint(self.config)
+        state['initial_equity_quote'] = '100'
+        state['metrics_valid'] = False
+        result = _metrics(state, self.config, [{'equity_quote': None}],
+                          [{'status': 'closed', 'pnl_quote': '15'}])
+        self.assertFalse(result['metrics_available'])
+        self.assertTrue(result['realized_pnl_available'])
+        self.assertEqual(result['realized_pnl_quote'], 15)
+
     def test_missing_candle_volume_is_not_assumed_tradable(self):
         with self.assertRaisesRegex(ValueError, 'volume'):
             validate_candle({'time': self.base, 'open': 1, 'high': 1, 'low': 1, 'close': 1})
@@ -122,6 +132,22 @@ class BacktestStoreTests(unittest.TestCase):
         self.assertEqual(len(result['points']), 1)
         self.assertEqual(len(result['trades']), 1)
         self.assertEqual(result['trades'][0]['status'], 'closed')
+
+    def test_result_curve_keeps_missing_equity_gap_boundaries_when_decimated(self):
+        run = backtest_store.create_run('curve gap', {'x': 1}, path=self.path)
+        generation = backtest_store.acquire_lease('curve-worker', path=self.path)
+        backtest_store.claim_next('curve-worker', generation, path=self.path)
+        points = [{'seq': seq, 'time_ms': seq * 900_000, 'spot': 100,
+                   'equity_quote': None if 31 <= seq <= 35 else 100 + seq,
+                   'equity_btc': None if 31 <= seq <= 35 else 1}
+                  for seq in range(201)]
+        backtest_store.save_checkpoint(run['id'], 'curve-worker', generation, status='completed',
+            progress=1, cursor_ms=200 * 900_000, checkpoint={}, points=points, trades=[], path=self.path)
+        curve = backtest_store.result_curve(run['id'], point_limit=100, path=self.path)
+        missing = {point['seq'] for point in curve['points'] if point['equity_quote'] is None}
+        self.assertIn(31, missing)
+        self.assertIn(35, missing)
+        self.assertTrue(missing.issubset({31, 33, 35}))
 
     def test_same_page_changed_content_is_rejected(self):
         args = {'market': 'spot', 'instrument': 'BTC_USDC', 'resolution': '15M',

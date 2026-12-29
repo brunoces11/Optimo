@@ -70,20 +70,41 @@ function PerformanceChart({ title, runs, curves, catalog }: {
   const series = selected.flatMap(run => {
     const points = curves[run.id]?.points ?? [];
     const valid = points.filter(point => point.equity_quote !== null && Number.isFinite(point.equity_quote));
-    if (valid.length < 2 || !valid[0].equity_quote) return [];
-    const initial = valid[0].equity_quote;
-    return [{ run, points: valid.map(point => ({ ...point, value: (point.equity_quote! / initial - 1) * 100 })) }];
+    const initial = valid[0]?.equity_quote;
+    if (valid.length < 2 || typeof initial !== 'number' || initial === 0) return [];
+    return [{ run, points: points.map(point => ({ ...point,
+      value: typeof point.equity_quote === 'number' && Number.isFinite(point.equity_quote)
+        ? (point.equity_quote / initial - 1) * 100 : null,
+    })) }];
   });
-  const all = series.flatMap(item => item.points.map(point => point.value));
+  const all = series.flatMap(item => item.points.map(point => point.value)
+    .filter((value): value is number => value !== null));
   const min = all.length ? Math.min(0, ...all) : -1;
   const max = all.length ? Math.max(0, ...all) : 1;
   const range = Math.max(0.1, max - min);
   const y = (value: number) => 204 - ((value - min) / range) * 180;
   const zeroY = y(0);
-  const makePath = (values: number[]) => values.map((value, index) => {
-    const x = 42 + (values.length < 2 ? 0 : (706 * index) / (values.length - 1));
-    return `${index === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y(value).toFixed(2)}`;
-  }).join(' ');
+  const makePath = (points: { time_ms: number; value: number | null }[], run: BacktestRun) => {
+    const configuredStart = Number(run.config?.start_ms);
+    const configuredEnd = Number(run.config?.end_ms);
+    const start = Number.isFinite(configuredStart) ? configuredStart : points[0]?.time_ms ?? 0;
+    const end = Number.isFinite(configuredEnd) && configuredEnd > start
+      ? configuredEnd : points[points.length - 1]?.time_ms ?? start;
+    const duration = Math.max(1, end - start);
+    let path = '';
+    let connected = false;
+    for (const point of points) {
+      if (point.value === null) {
+        connected = false;
+        continue;
+      }
+      const ratio = Math.max(0, Math.min(1, (point.time_ms - start) / duration));
+      const x = 42 + 706 * ratio;
+      path += `${connected ? 'L' : 'M'}${x.toFixed(2)} ${y(point.value).toFixed(2)} `;
+      connected = true;
+    }
+    return path.trim();
+  };
   const dateLabel = (value?: number) => value ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: '2-digit', month: 'short', year: '2-digit' }).format(new Date(value)) : '—';
   return <section className="backtest-market" aria-label={title}>
     <div className="backtest-section-heading"><h2>{title}</h2><span>Retorno acumulado · candles fechados</span></div>
@@ -92,7 +113,7 @@ function PerformanceChart({ title, runs, curves, catalog }: {
         {[24, 69, 114, 159, 204].map(value => <line key={value} x1="42" x2="748" y1={value} y2={value} className="backtest-gridline" />)}
         <line x1="42" x2="748" y1={zeroY} y2={zeroY} className="backtest-zero-line" />
         <text x="4" y="29">{max.toFixed(1)}%</text><text x="8" y={Math.min(218, zeroY + 4)}>0%</text><text x="4" y="207">{min.toFixed(1)}%</text>
-        {series.map(({ run, points }) => <path key={run.id} d={makePath(points.map(point => point.value))} className="backtest-series" style={{ stroke: colorFor(run.id) }} />)}
+        {series.map(({ run, points }) => <path key={run.id} d={makePath(points, run)} className="backtest-series" style={{ stroke: colorFor(run.id) }} />)}
       </svg>
       <div className="backtest-legend" aria-label="Estratégias no gráfico">
         {series.map(({ run }) => <span key={run.id}><i className="legend-dot" style={{ background: colorFor(run.id) }} />{run.name}</span>)}
@@ -294,9 +315,9 @@ export default function BacktestScreen({ onBack }: Props) {
             <div><dt>Retorno</dt><dd>{percent(activeRun.result.total_return_pct)}</dd></div>
             <div><dt>Drawdown</dt><dd>{percent(typeof activeRun.result.max_drawdown_pct === 'number' ? -activeRun.result.max_drawdown_pct : null)}</dd></div>
             <div><dt>Operações fechadas</dt><dd>{String(activeRun.result.closed_trades ?? 0)}</dd></div>
-            <div><dt>P&amp;L líquido</dt><dd>{money(activeRun.result.net_pnl_quote)}</dd></div>
+            <div><dt>P&amp;L realizado</dt><dd>{money(activeRun.result.realized_pnl_quote)}</dd></div>
           </dl>}
-          {activeRun.result && Array.isArray(activeRun.result.warnings) && activeRun.result.warnings.length > 0 && <p className="backtest-result-note">Resultado com cobertura ou margem estimada. Abra os detalhes da execução para revisar as limitações.</p>}
+          {activeRun.result && Array.isArray(activeRun.result.warnings) && activeRun.result.warnings.length > 0 && <p className="backtest-result-note">Há lacunas de dados ou margem estimada; retorno e drawdown podem ficar indisponíveis. O gráfico mostra interrupções quando faltam marcações.</p>}
           <div className="backtest-run-controls">
             {activeRun.status === 'running' && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'pause')}>Pausar</button>}
             {(activeRun.status === 'paused' || activeRun.status === 'failed') && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'resume')}>{activeRun.status === 'failed' ? 'Tentar novamente' : 'Continuar'}</button>}

@@ -395,8 +395,15 @@ def result_curve(run_id: str, *, point_limit: int = 1500,
             return None
         total = db.execute('SELECT COUNT(*) AS count FROM backtest_points WHERE run_id=?', (run_id,)).fetchone()['count']
         stride = max(1, (total + point_limit - 1) // point_limit)
-        rows = db.execute('''SELECT detail_json FROM backtest_points WHERE run_id=?
-            AND (seq % ? = 0 OR seq=(SELECT MAX(seq) FROM backtest_points WHERE run_id=?))
-            ORDER BY seq''', (run_id, stride, run_id)).fetchall()
+        rows = db.execute('''WITH curve AS (
+                SELECT seq, detail_json, equity_quote,
+                       LAG(equity_quote) OVER (ORDER BY seq) AS previous_equity,
+                       LEAD(equity_quote) OVER (ORDER BY seq) AS next_equity
+                FROM backtest_points WHERE run_id=?
+            )
+            SELECT detail_json FROM curve
+            WHERE seq % ? = 0 OR seq=(SELECT MAX(seq) FROM curve)
+               OR (equity_quote IS NULL AND (previous_equity IS NOT NULL OR next_equity IS NOT NULL))
+            ORDER BY seq''', (run_id, stride)).fetchall()
         return {'points': [json.loads(row['detail_json']) for row in rows],
                 'point_count': total, 'stride': stride}
