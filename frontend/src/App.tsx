@@ -109,7 +109,7 @@ export default function App() {
   const [compactDates, setCompactDates] = useState<string[]>(initialOptions?.compactDates ?? []);
   const [markingOptions, setMarkingOptions] = useState(initialOptions?.markingOptions ?? false);
   const [optionPoints, setOptionPoints] = useState<OptionPoint[]>(initialOptions?.optionPoints ?? []);
-  const projectionRequests = useRef(new Map<string, AbortController>());
+  const projectionRequests = useRef(new Map<string, { controller: AbortController; time: number; price: number }>());
   const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>(initialSnapshot?.instruments ?? []);
   const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>(initialSnapshot?.summaries ?? {});
   const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(initialSnapshot?.btcUsdIndex ?? null);
@@ -222,10 +222,10 @@ export default function App() {
         if (contract.state !== 'loading' && contract.candle_version === 1 && !((candleIsOpen || contract.state === 'error') && refreshOpenPoints)) continue;
         void optionCandle(contract.instrument_name, point.time, point.resolution).then(result => {
           if (!active) return;
-          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low, candle_version: 1 } : row) }));
+          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id || item.time !== point.time || item.resolution !== point.resolution ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low, candle_version: 1 } : row) }));
         }).catch(() => {
           if (!active) return;
-          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error', high: null, low: null, candle_version: 1 } : row) }));
+          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id || item.time !== point.time || item.resolution !== point.resolution ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error', high: null, low: null, candle_version: 1 } : row) }));
         });
       }
     }
@@ -233,14 +233,15 @@ export default function App() {
   }, [optionPoints, optionRefreshTick, layoutReady]);
   useEffect(() => {
     const requests = projectionRequests.current;
-    for (const [id, controller] of requests) {
-      if (!optionPoints.some(point => point.id === id && point.kind === 'projection')) { controller.abort(); requests.delete(id); }
+    for (const [id, request] of requests) {
+      const point = optionPoints.find(item => item.id === id && item.kind === 'projection');
+      if (!point || point.time !== request.time || point.price !== request.price) { request.controller.abort(); requests.delete(id); }
     }
     if (!layoutReady) return;
     for (const point of optionPoints) {
       if (point.kind !== 'projection' || !point.contracts.some(row => row.state === 'loading') || requests.has(point.id)) continue;
       const controller = new AbortController();
-      requests.set(point.id, controller);
+      requests.set(point.id, { controller, time: point.time, price: point.price });
       void optionProjection(point.contracts.map(row => row.instrument_name), point.time, point.price, controller.signal).then(result => {
         if (controller.signal.aborted) return;
         setOptionPoints(current => current.map(item => item.kind !== 'projection' || item.id !== point.id
@@ -251,12 +252,12 @@ export default function App() {
         setOptionPoints(current => current.map(item => item.kind !== 'projection' || item.id !== point.id ? item : { ...item,
           contracts: item.contracts.map(row => ({ ...row, state: 'error', estimate_btc: null, reference: null,
             reason: error instanceof Error ? error.message : 'Projeção indisponível' })) }));
-      }).finally(() => { if (requests.get(point.id) === controller) requests.delete(point.id); });
+      }).finally(() => { if (requests.get(point.id)?.controller === controller) requests.delete(point.id); });
     }
   }, [optionPoints, layoutReady]);
   useEffect(() => {
     const requests = projectionRequests.current;
-    return () => { for (const controller of requests.values()) controller.abort(); requests.clear(); };
+    return () => { for (const request of requests.values()) request.controller.abort(); requests.clear(); };
   }, []);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setMarkingOptions(false); };
@@ -489,6 +490,22 @@ export default function App() {
         contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) }]);
     }
   };
+  const moveOptionPoint = (id: string, anchor: OptionPointDraft) => setOptionPoints(current => current.map(point => {
+    if (point.id !== id || point.kind !== anchor.kind) return point;
+    if (point.kind === 'historical' && anchor.kind === 'historical') {
+      const movedToAnotherCandle = point.time !== anchor.time;
+      return { ...point, ...anchor, contracts: movedToAnotherCandle
+        ? point.contracts.map(contract => ({ ...contract, state: 'loading', high: null, low: null, candle_version: undefined }))
+        : point.contracts };
+    }
+    if (point.kind === 'projection' && anchor.kind === 'projection') {
+      const changedAnchor = point.time !== anchor.time || point.price !== anchor.price;
+      return { ...point, ...anchor, contracts: changedAnchor
+        ? point.contracts.map(contract => ({ ...contract, state: 'loading', estimate_btc: null, reference: null, reason: null }))
+        : point.contracts };
+    }
+    return point;
+  }));
 
   return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
     <header>
@@ -589,7 +606,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} onMoveOptionPoint={moveOptionPoint} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>
