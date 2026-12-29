@@ -105,7 +105,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.ok(priceRange.to - priceRange.from < initialPriceSpan);
   await act(async () => window.document.querySelector('.chart-inner').dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: 100, clientY: 150 })));
   assert.ok(Math.abs(priceRange.to - priceRange.from - initialPriceSpan) < 0.001);
-  assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
+  assert.equal(window.document.querySelector('.identity strong').textContent, 'OPTIMO');
+  assert.equal(window.document.querySelector('.identity svg[aria-hidden="true"]').getAttribute('viewBox'), '0 0 24 24');
   await act(async () => { for (const socket of sockets.filter(item => item.url.includes('www.deribit.com'))) socket.onopen(); });
   const tickerSocket = sockets.find(socket => socket.sent.some(message => message.params?.channels?.includes('ticker.BTC-PERPETUAL.100ms')));
   assert.ok(tickerSocket);
