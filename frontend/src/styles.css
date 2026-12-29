@@ -266,9 +266,12 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-settings .drawing-opacity input[type="number"]::-webkit-inner-spin-button, .drawing-settings .drawing-opacity input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .option-point-layer { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.option-point-connectors { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.option-point-connectors path { fill: none; stroke: #7db5ff; stroke-width: 1.5; stroke-linecap: round; opacity: .85; }
 .option-point { position: absolute; pointer-events: none; }
 .option-point-dot { position: absolute; width: 7px; height: 7px; transform: translate(-50%, -50%); border-radius: 50%; background: #7db5ff; }
-.option-point-box { pointer-events: auto; position: absolute; width: max-content; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.option-point-box { pointer-events: auto; position: absolute; width: max-content; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; cursor: grab; }
+.option-point-box:active { cursor: grabbing; }
 .option-point-box.projection { border: 2px solid #bfa5f3; }
 .option-point-box.selected, .option-point-box:has(.option-point-content:focus-visible) { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .option-point-close { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1px solid #8290a1; border-radius: 50%; color: #e4ebf3; background: #17212e; font-size: 14px; line-height: 1; }

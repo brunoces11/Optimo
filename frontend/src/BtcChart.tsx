@@ -73,7 +73,9 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const frozeFuturePrice = useRef(false);
   const [projected, setProjected] = useState<Projection[]>([]);
   const pointsRef = useRef(optionPoints);
-  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; left: number; top: number }[]>([]);
+  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; left: number; top: number; width: number; height: number }[]>([]);
+  const [pointBoxOffsets, setPointBoxOffsets] = useState<Record<string, { x: number; y: number }>>({});
+  const pointBoxDrag = useRef<{ id: string; pointer: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const [pointOrder, setPointOrder] = useState<Record<string, number>>({});
   pointsRef.current = optionPoints;
   toolRef.current = drawingTool;
@@ -273,7 +275,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
         const left = Math.max(margin, Math.min(x - width / 2, pane.width - margin - width)) - x;
         const desiredTop = point.placement === 'above' ? y - gap - height : y + gap;
         const top = Math.max(margin, Math.min(desiredTop, pane.height - margin - height)) - y;
-        return [{ id: point.id, x, y, left, top }];
+        return [{ id: point.id, x, y, left, top, width, height }];
       });
       const serializedPoints = JSON.stringify(points);
       if (serializedPoints !== previousPoints) { previousPoints = serializedPoints; setProjectedPoints(points); }
@@ -486,6 +488,51 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     });
     onSelect(id);
   };
+  const startPointBoxDrag = (event: React.PointerEvent<HTMLDivElement>, id: string) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (toolRef.current) completeRef.current();
+    selectPoint(id);
+    const offset = pointBoxOffsets[id] ?? { x: 0, y: 0 };
+    pointBoxDrag.current = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY, offsetX: offset.x, offsetY: offset.y };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const movePointBox = (event: React.PointerEvent<HTMLDivElement>) => {
+    const active = pointBoxDrag.current;
+    if (!active || active.id !== event.currentTarget.dataset.pointId || active.pointer !== event.pointerId) return;
+    event.preventDefault();
+    const position = projectedPoints.find(item => item.id === active.id);
+    if (!position) return;
+    const paneWidth = pane?.width ?? Number.POSITIVE_INFINITY;
+    const paneHeight = pane?.height ?? Number.POSITIVE_INFINITY;
+    const minX = -position.x - position.left;
+    const maxX = paneWidth - position.width - position.x - position.left;
+    const minY = -position.y - position.top;
+    const maxY = paneHeight - position.height - position.y - position.top;
+    const x = Math.max(minX, Math.min(maxX, active.offsetX + event.clientX - active.x));
+    const y = Math.max(minY, Math.min(maxY, active.offsetY + event.clientY - active.y));
+    setPointBoxOffsets(current => ({ ...current, [active.id]: { x, y } }));
+  };
+  const endPointBoxDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const active = pointBoxDrag.current;
+    if (!active || active.pointer !== event.pointerId) return;
+    pointBoxDrag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  const connectorPath = (position: (typeof projectedPoints)[number], offset: { x: number; y: number } | undefined) => {
+    if (!offset || (offset.x === 0 && offset.y === 0) || position.width <= 0 || position.height <= 0) return null;
+    const boxLeft = position.x + position.left + offset.x, boxTop = position.y + position.top + offset.y;
+    const centerX = boxLeft + position.width / 2, centerY = boxTop + position.height / 2;
+    const dx = position.x - centerX, dy = position.y - centerY;
+    const scale = 1 / Math.max(Math.abs(dx) / Math.max(position.width / 2, 1), Math.abs(dy) / Math.max(position.height / 2, 1), 1);
+    const endX = centerX + dx * scale, endY = centerY + dy * scale;
+    const lineX = endX - position.x, lineY = endY - position.y;
+    const length = Math.hypot(lineX, lineY) || 1;
+    const bend = Math.min(36, Math.max(12, length * 0.12));
+    const normalX = -lineY / length * bend, normalY = lineX / length * bend;
+    return `M ${position.x} ${position.y} C ${position.x + lineX * 0.35 + normalX} ${position.y + lineY * 0.35 + normalY}, ${position.x + lineX * 0.65 + normalX} ${position.y + lineY * 0.65 + normalY}, ${endX} ${endY}`;
+  };
   const beginPan = (event: React.PointerEvent<HTMLElement>, mode: 'space' | 'right') => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -536,12 +583,21 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       })}
       {markingOptions && pane && <rect className="drawing-input option-point-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" onPointerDown={placeOptionPoint} />}
     </svg>
-    <div className="option-point-layer">{projectedPoints.map(position => {
+    <div className="option-point-layer">
+      <svg className="option-point-connectors" aria-hidden="true">
+        {projectedPoints.map(position => {
+          const offset = pointBoxOffsets[position.id];
+          const path = connectorPath(position, offset);
+          return path ? <path key={position.id} d={path} /> : null;
+        })}
+      </svg>
+      {projectedPoints.map(position => {
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
+      const offset = pointBoxOffsets[point.id] ?? { x: 0, y: 0 };
       const expiryLabel = (timestamp: number | null) => timestamp === null ? 'indisponível' : new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short' }).format(new Date(timestamp));
       return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y, zIndex: pointOrder[point.id] ?? 0 }}>
         <span className="option-point-dot" />
-        <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} className={`option-point-box${point.kind === 'projection' ? ' projection' : ''}${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }} style={{ left: position.left, top: position.top, maxWidth: Math.max(0, (pane?.width ?? 0) - 20) }}>
+        <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} data-point-id={point.id} className={`option-point-box${point.kind === 'projection' ? ' projection' : ''}${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => startPointBoxDrag(event, point.id)} onPointerMove={movePointBox} onPointerUp={endPointBoxDrag} onPointerCancel={endPointBoxDrag} style={{ left: position.left + offset.x, top: position.top + offset.y, maxWidth: Math.max(0, (pane?.width ?? 0) - 20), touchAction: 'none' }}>
           <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }}>
             {point.kind === 'projection' ? <>
               <table aria-label="Estimativas dos contratos em BTC">{groupContractsByExpiry(point.contracts).map(group => <tbody key={group.timestamp ?? 'unknown'}><tr><th colSpan={3}>Venc. {expiryLabel(group.timestamp)}</th></tr>{group.contracts.map(contract => {
