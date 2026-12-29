@@ -77,7 +77,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const [pointBoxOffsets, setPointBoxOffsets] = useState<Record<string, { x: number; y: number }>>({});
   const pointBoxDrag = useRef<{ id: string; pointer: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const [selectedAnchorId, setSelectedAnchorId] = useState<string | null>(null);
-  const anchorDrag = useRef<{ id: string; pointer: number; x: number; y: number; moved: boolean } | null>(null);
+  const anchorDrag = useRef<{ id: string; pointer: number; x: number; y: number; boxLeft: number; boxTop: number; offsetX: number; offsetY: number; moved: boolean } | null>(null);
   const anchorPreview = useRef<{ id: string; point: OptionPointDraft } | null>(null);
   const [pointOrder, setPointOrder] = useState<Record<string, number>>({});
   pointsRef.current = optionPoints;
@@ -549,13 +549,37 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     if (time <= Date.now() / 1000) return null;
     return { kind: 'projection', time, price: convertedPrice, placement: y < pane.height / 2 ? 'below' : 'above' };
   };
+  const positionForOptionAnchor = (point: OptionPoint, anchor: OptionPointDraft) => {
+    const chart = chartRef.current, series = seriesRef.current;
+    const candles = dataForDrawings.current;
+    if (!chart || !series || !candles.length) return null;
+    const pane = chart.paneSize();
+    const x = timeCoordinate(chart.timeScale(), candles, anchor.time, point.kind === 'projection' ? BUCKETS[point.resolution][0] : undefined);
+    const y = series.priceToCoordinate(anchor.price);
+    const edgePrice = anchor.kind === 'historical' ? anchor.candleEdge : anchor.price;
+    const edge = series.priceToCoordinate(edgePrice);
+    if (x === null || y === null || edge === null) return null;
+    const box = pointBoxes.current.get(point.id);
+    const width = box?.offsetWidth ?? 0, height = box?.offsetHeight ?? 0;
+    const margin = 10;
+    const left = Math.max(margin, Math.min(x - width / 2, pane.width - margin - width)) - x;
+    const gap = Math.max(5, (anchor.placement === 'above' ? y - edge : edge - y) + 5);
+    const desiredTop = anchor.placement === 'above' ? y - gap - height : y + gap;
+    const top = Math.max(margin, Math.min(desiredTop, pane.height - margin - height)) - y;
+    return { x, y, left, top };
+  };
   const startAnchorDrag = (event: React.PointerEvent<HTMLSpanElement>, point: OptionPoint) => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
     if (toolRef.current) completeRef.current();
     onSelect(null);
     setSelectedAnchorId(point.id);
-    anchorDrag.current = { id: point.id, pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    const position = projectedPoints.find(item => item.id === point.id) ?? positionForOptionAnchor(point, point);
+    const offset = pointBoxOffsets[point.id] ?? { x: 0, y: 0 };
+    anchorDrag.current = { id: point.id, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      boxLeft: position ? position.x + position.left + offset.x : 0,
+      boxTop: position ? position.y + position.top + offset.y : 0,
+      offsetX: offset.x, offsetY: offset.y, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const moveAnchor = (event: React.PointerEvent<HTMLSpanElement>) => {
@@ -567,7 +591,14 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const point = optionPoints.find(item => item.id === active.id);
     if (!point) return;
     const next = anchorAtPointer(event, point);
-    if (next) anchorPreview.current = { id: point.id, point: next };
+    if (next) {
+      anchorPreview.current = { id: point.id, point: next };
+      const position = positionForOptionAnchor(point, next);
+      if (position) setPointBoxOffsets(current => ({ ...current, [point.id]: {
+        x: active.boxLeft - position.x - position.left,
+        y: active.boxTop - position.y - position.top,
+      } }));
+    }
   };
   const endAnchorDrag = (event: React.PointerEvent<HTMLSpanElement>, cancelled = false) => {
     const active = anchorDrag.current;
@@ -577,6 +608,14 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const next = !cancelled && active.moved && point ? anchorAtPointer(event, point) : null;
     anchorDrag.current = null;
     anchorPreview.current = null;
+    if (cancelled) setPointBoxOffsets(current => ({ ...current, [active.id]: { x: active.offsetX, y: active.offsetY } }));
+    else if (next && point) {
+      const position = positionForOptionAnchor(point, next);
+      if (position) setPointBoxOffsets(current => ({ ...current, [point.id]: {
+        x: active.boxLeft - position.x - position.left,
+        y: active.boxTop - position.y - position.top,
+      } }));
+    }
     if (next && point && next.kind === point.kind
       && (next.time !== point.time || next.price !== point.price || next.placement !== point.placement
         || next.kind === 'historical' && point.kind === 'historical' && next.candleEdge !== point.candleEdge)) onMoveOptionPoint(point.id, next);
