@@ -160,6 +160,23 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     };
     const zoomPriceWithWheel = (event: WheelEvent) => {
       if (!event.deltaY) return;
+      const target = event.target;
+      const drawingOverlay = target instanceof window.Element && target.closest('.drawing-layer');
+      if (drawingOverlay) {
+        const timeScale = chart.timeScale();
+        const logicalRange = timeScale.getVisibleLogicalRange();
+        if (logicalRange) {
+          const bounds = element.getBoundingClientRect();
+          const pointerLogical = timeScale.coordinateToLogical(event.clientX - bounds.left);
+          const anchorLogical = pointerLogical ?? (logicalRange.from + logicalRange.to) / 2;
+          const factor = Math.exp(Math.max(-100, Math.min(100, event.deltaY)) * 0.001);
+          timeScale.setVisibleLogicalRange({
+            from: anchorLogical + (logicalRange.from - anchorLogical) * factor,
+            to: anchorLogical + (logicalRange.to - anchorLogical) * factor,
+          });
+          event.preventDefault();
+        }
+      }
       const scale = chart.priceScale('right');
       const range = scale.getVisibleRange() ?? lastPriceRange.current;
       if (!range) return;
@@ -176,7 +193,8 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     element.addEventListener('pointerup', endVolumeDrag, true);
     element.addEventListener('pointercancel', endVolumeDrag, true);
     element.addEventListener('dblclick', blockVolumeDoubleClick, true);
-    element.addEventListener('wheel', zoomPriceWithWheel, { passive: true });
+    const chartSurface = element.parentElement;
+    chartSurface?.addEventListener('wheel', zoomPriceWithWheel, { passive: false });
     // Only times: no prices or OHLC are manufactured for future navigation.
     const future = chart.addSeries(LineSeries, { visible: false, priceScaleId: 'future-time', lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null });
     futureSeriesRef.current = future;
@@ -272,7 +290,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       element.removeEventListener('pointerup', endVolumeDrag, true);
       element.removeEventListener('pointercancel', endVolumeDrag, true);
       element.removeEventListener('dblclick', blockVolumeDoubleClick, true);
-      element.removeEventListener('wheel', zoomPriceWithWheel);
+      chartSurface?.removeEventListener('wheel', zoomPriceWithWheel);
       window.cancelAnimationFrame(frame);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();
