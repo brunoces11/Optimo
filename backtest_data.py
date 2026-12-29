@@ -194,7 +194,7 @@ def local_option_universe(path: str | Path | None = None) -> list[dict[str, Any]
                 continue
             try:
                 observed = _parse_observed(row['data_publicacao_utc'])
-                expiry = _parse_expiry(match['expiry'])
+                expiry = _parse_deribit_expiry(match['expiry'])
                 strike = float(match['strike'])
                 side = 'put' if match['side'] == 'P' else 'call'
                 currency = 'USDC' if '_USDC-' in name else 'BTC'

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -142,6 +143,21 @@ class BacktestStoreTests(unittest.TestCase):
 
 
 class BacktestDataCatalogTests(unittest.TestCase):
+    def test_local_catalog_parses_expiry_and_settlement_currency(self):
+        content = (
+            'instrument_name,kind,data_publicacao_utc,data_vencimento_utc,vida_contrato_dias,dias_restantes,periodo_liquidacao,strike,option_type,ativo\n'
+            'BTC-30OCT26-100000-P,option,2026-09-01 00:00:00 UTC,2026-10-30 08:00:00 UTC,59,29,day,100000,put,True\n'
+            'BTC_USDC-30OCT26-100000-C,option,2026-09-01 00:00:00 UTC,2026-10-30 08:00:00 UTC,59,29,day,100000,call,True\n'
+        )
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            source = Path(directory) / 'contracts.csv'
+            source.write_text(content, encoding='utf-8')
+            universe = backtest_data.local_option_universe(source)
+        self.assertEqual(len(universe), 2)
+        expected_expiry = int(datetime(2026, 10, 30, 8, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertTrue(all(item['expiration_ms'] == expected_expiry for item in universe))
+        self.assertEqual({item['settlement_currency'] for item in universe}, {'BTC', 'USDC'})
+
     def test_live_catalog_reads_active_and_expired_btc_settlements_only(self):
         calls = []
 
