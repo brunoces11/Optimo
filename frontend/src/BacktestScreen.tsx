@@ -1,41 +1,355 @@
-type Props = { onBack: () => void };
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  backtestCatalog, backtestCurve, controlBacktest, createBacktest, listBacktests,
+  type BacktestCatalog, type BacktestCurve, type BacktestParameter, type BacktestRun,
+} from './api';
 
-function PerformanceChart({ variant }: { variant: 'spot' | 'options' }) {
-  const first = variant === 'spot'
-    ? 'M0 145 C45 138 54 100 96 116 S145 169 188 145 S242 116 275 132 S323 162 361 122 S420 92 447 107 S496 134 523 91 S581 62 620 72 S680 92 720 40'
-    : 'M0 176 C32 164 58 129 94 143 S143 188 183 163 S228 143 255 157 S307 119 337 112 S374 176 410 145 S447 125 474 147 S516 177 547 133 S592 103 619 113 S673 130 720 84';
-  const second = variant === 'spot'
-    ? 'M0 166 C42 148 59 166 91 141 S141 136 177 150 S231 163 263 137 S317 131 349 143 S402 159 430 130 S481 112 514 124 S566 139 590 105 S650 90 720 69'
-    : 'M0 192 C39 167 62 185 96 171 S144 153 179 177 S230 164 262 142 S319 146 344 129 S383 140 412 163 S459 159 485 173 S533 156 562 144 S615 161 650 136 S691 125 720 119';
-  const third = variant === 'spot'
-    ? 'M0 129 C28 145 46 111 73 120 S116 139 148 123 S199 101 229 129 S280 167 315 153 S360 105 391 113 S440 139 471 111 S524 79 552 97 S604 117 633 82 S683 60 720 52'
-    : 'M0 155 C35 133 66 161 91 149 S141 118 168 139 S203 159 238 135 S287 121 315 133 S355 150 385 122 S427 93 458 117 S510 134 536 110 S580 127 604 113 S670 94 720 101';
-  return <svg className="backtest-chart" viewBox="0 0 760 230" role="img" aria-label={variant === 'spot' ? 'Gráfico ilustrativo de desempenho do Bitcoin à vista' : 'Gráfico ilustrativo de desempenho de opções de Bitcoin'} preserveAspectRatio="none">
-    {[28, 72, 116, 160, 204].map(y => <line key={y} x1="42" x2="748" y1={y} y2={y} className="backtest-gridline" />)}
-    {[42, 218, 394, 570, 748].map(x => <line key={x} y1="12" y2="204" x1={x} x2={x} className="backtest-gridline backtest-grid-vertical" />)}
-    <text x="2" y="31">+20%</text><text x="10" y="119">0%</text><text x="2" y="207">−20%</text>
-    <text x="42" y="226">Jan</text><text x="210" y="226">Fev</text><text x="386" y="226">Mar</text><text x="562" y="226">Abr</text><text x="724" y="226">Mai</text>
-    <path d={third} className="backtest-series backtest-series-muted"/><path d={second} className="backtest-series backtest-series-alt"/><path d={first} className="backtest-series backtest-series-main"/>
-  </svg>;
+type Props = { onBack: () => void };
+type FormState = {
+  name: string;
+  asset: 'spot' | 'options';
+  resolution: string;
+  startDate: string;
+  endDate: string;
+  strategyId: string;
+  params: Record<string, number | boolean>;
+  spotModel: 'inventory' | 'theoretical_short';
+  initialQuote: number;
+  initialBtc: number;
+  positionSizePct: number;
+  optionStructure: string;
+  settlementCurrency: 'BTC' | 'USDC';
+  contracts: number;
+  targetDteDays: number;
+  minDteDays: number;
+  maxDteDays: number;
+  moneynessAdjustmentPct: number;
+  feeRatePct: number;
+  slippageBps: number;
+  shortBorrowBpsDaily: number;
+  maxMarkAgeMinutes: number;
+};
+
+const dateInputValue = (date: Date) => date.toISOString().slice(0, 10);
+const yesterdayUtc = () => {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date;
+};
+const initialForm = (): FormState => {
+  const end = yesterdayUtc();
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - 29);
+  return {
+    name: '', asset: 'spot', resolution: '15M', startDate: dateInputValue(start), endDate: dateInputValue(end),
+    strategyId: 'support_breakout', params: {}, spotModel: 'inventory', initialQuote: 10000,
+    initialBtc: 1, positionSizePct: 10, optionStructure: 'long_put', settlementCurrency: 'BTC',
+    contracts: 1, targetDteDays: 30, minDteDays: 7, maxDteDays: 90,
+    moneynessAdjustmentPct: 0, feeRatePct: 0, slippageBps: 0,
+    shortBorrowBpsDaily: 0, maxMarkAgeMinutes: 60,
+  };
+};
+
+const statusLabel: Record<BacktestRun['status'], string> = {
+  queued: 'Na fila', checking: 'Verificando dados', running: 'Executando', paused: 'Pausado',
+  completed: 'Concluído', cancelled: 'Cancelado', failed: 'Falhou',
+};
+const colors = ['#7db5ff', '#40d693', '#f4bd50', '#c08aff', '#ff8585', '#57d5d2', '#f18ad1'];
+const colorFor = (id: string) => colors[[...id].reduce((hash, char) => hash + char.charCodeAt(0), 0) % colors.length];
+const percent = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+  ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
+const money = (value: unknown, currency = 'USDC') => typeof value === 'number' && Number.isFinite(value)
+  ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(value)} ${currency}` : '—';
+const strategyName = (catalog: BacktestCatalog | null, id: string) => catalog?.strategies.find(item => item.id === id)?.name ?? id;
+
+function PerformanceChart({ title, runs, curves, catalog }: {
+  title: string; runs: BacktestRun[]; curves: Record<string, BacktestCurve>; catalog: BacktestCatalog | null;
+}) {
+  const selected = runs.filter(run => run.config?.asset === (title === 'Bitcoin à vista' ? 'spot' : 'options'));
+  const series = selected.flatMap(run => {
+    const points = curves[run.id]?.points ?? [];
+    const valid = points.filter(point => point.equity_quote !== null && Number.isFinite(point.equity_quote));
+    if (valid.length < 2 || !valid[0].equity_quote) return [];
+    const initial = valid[0].equity_quote;
+    return [{ run, points: valid.map(point => ({ ...point, value: (point.equity_quote! / initial - 1) * 100 })) }];
+  });
+  const all = series.flatMap(item => item.points.map(point => point.value));
+  const min = all.length ? Math.min(0, ...all) : -1;
+  const max = all.length ? Math.max(0, ...all) : 1;
+  const range = Math.max(0.1, max - min);
+  const y = (value: number) => 204 - ((value - min) / range) * 180;
+  const zeroY = y(0);
+  const makePath = (values: number[]) => values.map((value, index) => {
+    const x = 42 + (values.length < 2 ? 0 : (706 * index) / (values.length - 1));
+    return `${index === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y(value).toFixed(2)}`;
+  }).join(' ');
+  const dateLabel = (value?: number) => value ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: '2-digit', month: 'short', year: '2-digit' }).format(new Date(value)) : '—';
+  return <section className="backtest-market" aria-label={title}>
+    <div className="backtest-section-heading"><h2>{title}</h2><span>Retorno acumulado · candles fechados</span></div>
+    {series.length ? <>
+      <svg className="backtest-chart" viewBox="0 0 760 230" role="img" aria-label={`Curvas reais de backtest para ${title}`} preserveAspectRatio="none">
+        {[24, 69, 114, 159, 204].map(value => <line key={value} x1="42" x2="748" y1={value} y2={value} className="backtest-gridline" />)}
+        <line x1="42" x2="748" y1={zeroY} y2={zeroY} className="backtest-zero-line" />
+        <text x="4" y="29">{max.toFixed(1)}%</text><text x="8" y={Math.min(218, zeroY + 4)}>0%</text><text x="4" y="207">{min.toFixed(1)}%</text>
+        {series.map(({ run, points }) => <path key={run.id} d={makePath(points.map(point => point.value))} className="backtest-series" style={{ stroke: colorFor(run.id) }} />)}
+      </svg>
+      <div className="backtest-legend" aria-label="Estratégias no gráfico">
+        {series.map(({ run }) => <span key={run.id}><i className="legend-dot" style={{ background: colorFor(run.id) }} />{run.name}</span>)}
+      </div>
+      <div className="backtest-chart-dates"><span>{dateLabel(series[0].points[0]?.time_ms)}</span><span>{dateLabel(series[0].points[series[0].points.length - 1]?.time_ms)}</span></div>
+    </> : <div className="backtest-chart-empty">{selected.length ? 'A curva será exibida conforme o simulador registrar os resultados.' : 'Nenhum teste deste mercado foi criado ainda.'}</div>}
+    {selected.length > 0 && <div className="backtest-curve-status">{selected.length} {selected.length === 1 ? 'teste' : 'testes'} · cada curva usa os resultados persistidos da execução</div>}
+    <span className="visually-hidden">{catalog?.execution.zero_volume}</span>
+  </section>;
 }
 
-function TestRow({ name, detail, result, direction }: { name: string; detail: string; result: string; direction: 'up' | 'down' }) {
-  return <article className="backtest-test-row">
-    <div className="backtest-test-copy"><h3>{name}</h3><span>{detail}</span></div>
-    <div className={`backtest-test-result ${direction}`}><span aria-hidden="true">{direction === 'up' ? '▲' : '▼'}</span>{result}</div>
-  </article>;
+function ParameterField({ field, value, onChange }: {
+  field: BacktestParameter; value: number | boolean; onChange: (value: number | boolean) => void;
+}) {
+  if (field.type === 'boolean') return <label className="backtest-check-field">
+    <input type="checkbox" checked={Boolean(value)} onChange={event => onChange(event.target.checked)} />
+    <span><strong>{field.label}</strong><small>{field.help}</small></span>
+  </label>;
+  return <label className="backtest-field">
+    <span>{field.label}</span>
+    <input type="number" min={field.min} max={field.max} step={field.step} value={Number(value)}
+      onChange={event => onChange(event.target.value === '' ? field.min : Number(event.target.value))} required />
+    <small>{field.help}</small>
+  </label>;
 }
 
 export default function BacktestScreen({ onBack }: Props) {
+  const [catalog, setCatalog] = useState<BacktestCatalog | null>(null);
+  const [runs, setRuns] = useState<BacktestRun[]>([]);
+  const [curves, setCurves] = useState<Record<string, BacktestCurve>>({});
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(initialForm);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [workingId, setWorkingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const curveVersions = useRef(new Map<string, number>());
+  const refreshBusy = useRef(false);
+  const strategy = catalog?.strategies.find(item => item.id === form.strategyId);
+  const activeRun = runs.find(run => run.id === selectedId) ?? null;
+  const runningCount = runs.filter(run => run.status === 'running' || run.status === 'queued').length;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    void Promise.all([backtestCatalog(controller.signal), listBacktests(controller.signal)])
+      .then(([nextCatalog, nextRuns]) => {
+        if (!active) return;
+        setCatalog(nextCatalog);
+        setRuns(nextRuns);
+        setSelectedId(nextRuns[0]?.id ?? null);
+      })
+      .catch(reason => { if (active && reason?.name !== 'AbortError') setError(reason instanceof Error ? reason.message : 'Não foi possível iniciar a tela de backtest.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      if (refreshBusy.current) return;
+      refreshBusy.current = true;
+      try {
+        const nextRuns = await listBacktests();
+        if (!active) return;
+        setRuns(nextRuns);
+        await Promise.all(nextRuns.map(async run => {
+          if (curveVersions.current.get(run.id) === run.updated_ms) return;
+          try {
+            const curve = await backtestCurve(run.id);
+            if (!active) return;
+            setCurves(current => ({ ...current, [run.id]: curve }));
+            curveVersions.current.set(run.id, run.updated_ms);
+          } catch { /* A curva permanece no último estado conhecido e será tentada no próximo ciclo. */ }
+        }));
+        if (active) setError('');
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Falha ao atualizar os backtests.');
+      } finally { refreshBusy.current = false; }
+    };
+    const timer = window.setInterval(() => { void refresh(); }, 2500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (dialogOpen && !dialog.open) dialog.showModal();
+    if (!dialogOpen && dialog.open) dialog.close();
+  }, [dialogOpen]);
+
+  const grouped = useMemo(() => ({
+    spot: runs.filter(run => run.config?.asset === 'spot'),
+    options: runs.filter(run => run.config?.asset === 'options'),
+  }), [runs]);
+
+  const openNew = () => {
+    const next = initialForm();
+    const firstStrategy = catalog?.strategies.find(item => item.id === next.strategyId) ?? catalog?.strategies[0];
+    if (firstStrategy) {
+      next.strategyId = firstStrategy.id;
+      next.params = Object.fromEntries(firstStrategy.params.map(field => [field.key, field.default]));
+    }
+    setForm(next);
+    setError('');
+    setDialogOpen(true);
+  };
+
+  const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm(current => ({ ...current, [key]: value }));
+  const changeStrategy = (id: string) => {
+    const next = catalog?.strategies.find(item => item.id === id);
+    setForm(current => ({ ...current, strategyId: id,
+      params: next ? Object.fromEntries(next.params.map(field => [field.key, field.default])) : {} }));
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!catalog || !strategy) return;
+    const startMs = Date.parse(`${form.startDate}T00:00:00.000Z`);
+    const endMs = Date.parse(`${form.endDate}T00:00:00.000Z`) + 86_400_000;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+      setError('Escolha um período válido, com início antes do fim.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const config = {
+        version: catalog.version, asset: form.asset, resolution: form.resolution,
+        start_ms: startMs, end_ms: endMs, strategy_id: form.strategyId, params: form.params,
+        spot_model: form.spotModel, initial_quote: form.initialQuote, initial_btc: form.initialBtc,
+        position_size_pct: form.positionSizePct, option_structure: form.optionStructure,
+        settlement_currency: form.settlementCurrency, contracts: form.contracts,
+        target_dte_days: form.targetDteDays, min_dte_days: form.minDteDays,
+        max_dte_days: form.maxDteDays, moneyness_adjustment_pct: form.moneynessAdjustmentPct,
+        fee_rate_pct: form.feeRatePct, slippage_bps: form.slippageBps,
+        short_borrow_bps_daily: form.shortBorrowBpsDaily,
+        max_mark_age_minutes: form.maxMarkAgeMinutes,
+      };
+      const name = form.name.trim() || `${strategy.name} · ${form.asset === 'spot' ? 'Spot' : catalog.option_structures.find(item => item.id === form.optionStructure)?.name}`;
+      const run = await createBacktest(name, config, crypto.randomUUID());
+      setSelectedId(run.id);
+      setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+      setDialogOpen(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível criar o backtest.');
+    } finally { setSaving(false); }
+  };
+
+  const control = async (run: BacktestRun, action: 'pause' | 'resume' | 'cancel') => {
+    setWorkingId(run.id);
+    setError('');
+    try {
+      const updated = await controlBacktest(run.id, action);
+      setRuns(current => current.map(item => item.id === updated.id ? updated : item));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível alterar esse backtest.');
+    } finally { setWorkingId(null); }
+  };
+
+  const startMax = dateInputValue(yesterdayUtc());
   return <section className="backtest-screen" aria-labelledby="backtest-title">
-    <div className="backtest-screen-top"><div><h1 id="backtest-title">Backtesting</h1><p>Desempenho dos testes simulados</p></div><button type="button" className="backtest-new" disabled aria-label="Novo backtest — disponível após a implementação do simulador">+ Novo backtest</button></div>
+    <div className="backtest-screen-top">
+      <div><h1 id="backtest-title">Backtesting</h1><p>Simulações persistidas de BTC spot e opções Deribit</p></div>
+      <button type="button" className="backtest-new" onClick={openNew} disabled={loading || !catalog}>+ Novo backtest</button>
+    </div>
+    {error && !dialogOpen && <div className="backtest-inline-error" role="alert">{error}</div>}
     <div className="backtest-layout">
       <div className="backtest-charts">
-        <section className="backtest-market" aria-labelledby="spot-title"><div className="backtest-section-heading"><h2 id="spot-title">Bitcoin à vista</h2><span>Retorno acumulado · período de teste</span></div><PerformanceChart variant="spot"/><div className="backtest-legend"><span><i className="legend-dot main"/>Teste 1</span><span><i className="legend-dot alt"/>Teste 2</span><span><i className="legend-dot muted"/>Teste 3</span></div></section>
-        <section className="backtest-market" aria-labelledby="options-title"><div className="backtest-section-heading"><h2 id="options-title">Opções de Bitcoin</h2><span>Retorno acumulado · período de teste</span></div><PerformanceChart variant="options"/><div className="backtest-legend"><span><i className="legend-dot main"/>Teste 1</span><span><i className="legend-dot alt"/>Teste 2</span><span><i className="legend-dot muted"/>Teste 3</span></div></section>
+        <PerformanceChart title="Bitcoin à vista" runs={grouped.spot} curves={curves} catalog={catalog} />
+        <PerformanceChart title="Opções de Bitcoin" runs={grouped.options} curves={curves} catalog={catalog} />
       </div>
-      <aside className="backtest-tests" aria-label="Testes salvos"><div className="backtest-tests-heading"><h2>Testes salvos</h2><span>3</span></div><TestRow name="Teste 1" detail="Tendência · BTC spot" result="+12,4%" direction="up"/><TestRow name="Teste 2" detail="Reversão · BTC spot" result="−4,8%" direction="down"/><TestRow name="Teste 3" detail="Call spread · Opções BTC" result="+8,2%" direction="up"/><div className="backtest-empty-hint">Os resultados exibidos são apenas exemplos de layout.</div></aside>
+      <aside className="backtest-tests" aria-label="Backtests salvos">
+        <div className="backtest-tests-heading"><h2>Testes salvos</h2><span>{runs.length}</span></div>
+        {loading && <div className="backtest-loading">Carregando histórico de execuções…</div>}
+        {!loading && runs.length === 0 && <div className="backtest-empty-hint">Crie um teste para começar a comparar as curvas.</div>}
+        <div className="backtest-test-list">
+          {runs.map(run => {
+            const result = run.result;
+            const returnPct = result?.total_return_pct;
+            const isSelected = run.id === selectedId;
+            return <button type="button" key={run.id} className={`backtest-test-row${isSelected ? ' selected' : ''}`}
+              aria-pressed={isSelected} onClick={() => setSelectedId(run.id)}>
+              <span className="backtest-test-copy"><strong>{run.name}</strong>
+                <small>{strategyName(catalog, String(run.config?.strategy_id ?? ''))} · {run.config?.asset === 'options' ? 'Opções' : 'BTC spot'}</small>
+                <small className={`backtest-status ${run.status}`}>{statusLabel[run.status]}{run.status === 'running' || run.status === 'queued' ? ` · ${(run.progress * 100).toFixed(0)}%` : ''}</small>
+              </span>
+              <span className={`backtest-test-result${typeof returnPct === 'number' ? returnPct >= 0 ? ' up' : ' down' : ''}`}>{percent(returnPct)}</span>
+            </button>;
+          })}
+        </div>
+        {activeRun && <section className="backtest-selected" aria-label="Resumo do backtest selecionado">
+          <div className="backtest-selected-title"><strong>{activeRun.name}</strong><span className={`backtest-status ${activeRun.status}`}>{statusLabel[activeRun.status]}</span></div>
+          {(activeRun.status === 'running' || activeRun.status === 'queued') && <div className="backtest-progress" role="progressbar" aria-valuenow={Math.round(activeRun.progress * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.max(0, Math.min(100, activeRun.progress * 100))}%` }} /></div>}
+          {activeRun.error && <p className="backtest-run-error">{activeRun.error}</p>}
+          {activeRun.result && <dl className="backtest-metrics">
+            <div><dt>Retorno</dt><dd>{percent(activeRun.result.total_return_pct)}</dd></div>
+            <div><dt>Drawdown</dt><dd>{percent(typeof activeRun.result.max_drawdown_pct === 'number' ? -activeRun.result.max_drawdown_pct : null)}</dd></div>
+            <div><dt>Operações fechadas</dt><dd>{String(activeRun.result.closed_trades ?? 0)}</dd></div>
+            <div><dt>P&amp;L líquido</dt><dd>{money(activeRun.result.net_pnl_quote)}</dd></div>
+          </dl>}
+          {activeRun.result && Array.isArray(activeRun.result.warnings) && activeRun.result.warnings.length > 0 && <p className="backtest-result-note">Resultado com cobertura ou margem estimada. Abra os detalhes da execução para revisar as limitações.</p>}
+          <div className="backtest-run-controls">
+            {activeRun.status === 'running' && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'pause')}>Pausar</button>}
+            {(activeRun.status === 'paused' || activeRun.status === 'failed') && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'resume')}>{activeRun.status === 'failed' ? 'Tentar novamente' : 'Continuar'}</button>}
+            {['running', 'queued', 'paused'].includes(activeRun.status) && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'cancel')}>Cancelar</button>}
+          </div>
+        </section>}
+        {runningCount > 1 && <div className="backtest-empty-hint">Os dados base Deribit ficam em cache e são reutilizados entre execuções compatíveis.</div>}
+      </aside>
     </div>
-    <div className="backtest-footer"><span>Período ilustrativo · 01 jan — 30 mai 2025</span><button type="button" onClick={onBack}>Voltar ao gráfico</button></div>
+    <div className="backtest-footer"><span>Execução simulada · sem envio de ordens · saída final não é forçada</span><button type="button" onClick={onBack}>Voltar ao gráfico</button></div>
+
+    <dialog ref={dialogRef} className="backtest-config-dialog" aria-labelledby="backtest-modal-title" onCancel={() => setDialogOpen(false)} onClose={() => setDialogOpen(false)}>
+      <form onSubmit={event => void submit(event)}>
+        <div className="backtest-modal-head"><div><h2 id="backtest-modal-title">Novo backtest</h2><p>Os parâmetros ficam salvos junto desta execução.</p></div><button type="button" aria-label="Fechar" onClick={() => setDialogOpen(false)}>×</button></div>
+        {!catalog ? <p>Carregando opções de configuração…</p> : <>
+          <div className="backtest-form-grid">
+            <label className="backtest-field"><span>Nome do teste</span><input type="text" maxLength={120} value={form.name} placeholder="Ex.: Rompimento 15m · spot" onChange={event => setField('name', event.target.value)} /></label>
+            <label className="backtest-field"><span>Mercado</span><select value={form.asset} onChange={event => setField('asset', event.target.value as FormState['asset'])}><option value="spot">Bitcoin à vista</option><option value="options">Opções de Bitcoin</option></select></label>
+            <label className="backtest-field"><span>Timeframe do sinal</span><select value={form.resolution} onChange={event => setField('resolution', event.target.value)}>{catalog.resolutions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select><small>O padrão é 15 minutos; o timeframe pode ser ajustado.</small></label>
+            <label className="backtest-field"><span>Estratégia</span><select value={form.strategyId} onChange={event => changeStrategy(event.target.value)}>{catalog.strategies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label className="backtest-field"><span>Data inicial (UTC)</span><input type="date" value={form.startDate} max={form.endDate || startMax} onChange={event => setField('startDate', event.target.value)} required /></label>
+            <label className="backtest-field"><span>Data final (UTC, inclusiva)</span><input type="date" value={form.endDate} min={form.startDate} max={startMax} onChange={event => setField('endDate', event.target.value)} required /><small>A última data padrão é ontem para evitar candle ainda aberto.</small></label>
+          </div>
+          {strategy && <section className="backtest-param-section"><h3>Parâmetros da estratégia</h3><p>{strategy.description}</p><div className="backtest-form-grid">{strategy.params.map(field => <ParameterField key={field.key} field={field} value={form.params[field.key] ?? field.default} onChange={value => setForm(current => ({ ...current, params: { ...current.params, [field.key]: value } }))} />)}</div></section>}
+          <section className="backtest-param-section"><h3>{form.asset === 'spot' ? 'Capital e execução spot' : 'Estrutura e execução de opções'}</h3>
+            {form.asset === 'spot' ? <div className="backtest-form-grid">
+              <label className="backtest-field"><span>Modelo para sinais de venda</span><select value={form.spotModel} onChange={event => setField('spotModel', event.target.value as FormState['spotModel'])}><option value="inventory">Vender BTC que já possuo</option><option value="theoretical_short">Short teórico com saldo BTC negativo</option></select><small>O segundo modelo é comparativo e não representa spot executável.</small></label>
+              <label className="backtest-field"><span>Saldo inicial (USDC)</span><input type="number" min="0" step="any" value={form.initialQuote} onChange={event => setField('initialQuote', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Saldo inicial (BTC)</span><input type="number" min="0" step="any" value={form.initialBtc} onChange={event => setField('initialBtc', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Capital por operação (%)</span><input type="number" min="0.1" max="100" step="0.1" value={form.positionSizePct} onChange={event => setField('positionSizePct', Number(event.target.value))} required /></label>
+              {form.spotModel === 'theoretical_short' && <label className="backtest-field"><span>Custo diário do BTC vendido (bps)</span><input type="number" min="0" max="1000" step="0.1" value={form.shortBorrowBpsDaily} onChange={event => setField('shortBorrowBpsDaily', Number(event.target.value))} required /><small>Aplicado ao notional de BTC negativo; padrão 0 precisa ser ajustado.</small></label>}
+              <label className="backtest-field"><span>Taxa por operação (%)</span><input type="number" min="0" max="10" step="0.001" value={form.feeRatePct} onChange={event => setField('feeRatePct', Number(event.target.value))} required /><small>Informe a taxa da sua conta; padrão 0 não inclui comissão.</small></label>
+              <label className="backtest-field"><span>Slippage (bps)</span><input type="number" min="0" max="1000" step="0.1" value={form.slippageBps} onChange={event => setField('slippageBps', Number(event.target.value))} required /></label>
+            </div> : <div className="backtest-form-grid">
+              <label className="backtest-field"><span>Estrutura</span><select value={form.optionStructure} onChange={event => setField('optionStructure', event.target.value)}>{catalog.option_structures.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>As pernas são escolhidas no histórico por moneyness relativo ao sinal e mesmo vencimento.</small></label>
+              <label className="backtest-field"><span>Moeda de liquidação</span><select value={form.settlementCurrency} onChange={event => setField('settlementCurrency', event.target.value as FormState['settlementCurrency'])}><option value="BTC">BTC inversa</option><option value="USDC">USDC linear</option></select></label>
+              <label className="backtest-field"><span>Contratos-base por perna</span><input type="number" min="1" max="100000" step="1" value={form.contracts} onChange={event => setField('contracts', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Vencimento-alvo (dias)</span><input type="number" min="1" max="365" step="1" value={form.targetDteDays} onChange={event => setField('targetDteDays', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>DTE mínimo</span><input type="number" min="1" max="365" step="1" value={form.minDteDays} onChange={event => setField('minDteDays', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>DTE máximo</span><input type="number" min="1" max="730" step="1" value={form.maxDteDays} onChange={event => setField('maxDteDays', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Ajuste de moneyness (%)</span><input type="number" min="-20" max="20" step="0.1" value={form.moneynessAdjustmentPct} onChange={event => setField('moneynessAdjustmentPct', Number(event.target.value))} required /><small>Desloca todas as pernas mantendo a distância definida pela estrutura.</small></label>
+              <label className="backtest-field"><span>Saldo inicial em BTC</span><input type="number" min="0" step="any" value={form.initialBtc} onChange={event => setField('initialBtc', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Saldo inicial em USDC</span><input type="number" min="0" step="any" value={form.initialQuote} onChange={event => setField('initialQuote', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Taxa por prêmio (%)</span><input type="number" min="0" max="10" step="0.001" value={form.feeRatePct} onChange={event => setField('feeRatePct', Number(event.target.value))} required /><small>Padrão 0; configure a taxa da conta antes de comparar resultados.</small></label>
+              <label className="backtest-field"><span>Slippage (bps)</span><input type="number" min="0" max="1000" step="0.1" value={form.slippageBps} onChange={event => setField('slippageBps', Number(event.target.value))} required /></label>
+              <label className="backtest-field"><span>Idade máxima da última negociação (min)</span><input type="number" min="1" max="1440" step="1" value={form.maxMarkAgeMinutes} onChange={event => setField('maxMarkAgeMinutes', Number(event.target.value))} required /><small>Marcações antigas ficam indisponíveis; não são substituídas pelo preço atual.</small></label>
+            </div>}
+          </section>
+          <div className="backtest-execution-note">{form.asset === 'spot' ? catalog.execution.rule : catalog.execution.option_multileg} {catalog.execution.zero_volume} As curvas preservam execuções e parâmetros de cada teste.</div>
+        </>}
+        {error && <div className="backtest-inline-error" role="alert">{error}</div>}
+        <div className="backtest-modal-actions"><button type="button" onClick={() => setDialogOpen(false)}>Fechar</button><button type="submit" disabled={saving || !catalog}>{saving ? 'Criando…' : 'Criar backtest'}</button></div>
+      </form>
+    </dialog>
   </section>;
 }

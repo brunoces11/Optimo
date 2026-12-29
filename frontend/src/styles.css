@@ -150,6 +150,67 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-handle { fill: #0c1016; stroke: #7db5ff; stroke-width: 2; pointer-events: all; cursor: grab; }
 .drawing-handle.selected { stroke: #fff; }
 .drawing-preview, .drawing-preview * { pointer-events: none; }
+
+.backtest-market { min-height: 260px; }
+.backtest-zero-line { stroke: #536274; stroke-width: 1; stroke-dasharray: 3 4; }
+.backtest-series { stroke-width: 2.4; }
+.backtest-chart-empty { min-height: 120px; flex: 1; display: grid; place-items: center; padding: 18px; color: #8290a1; text-align: center; font-size: 12px; }
+.backtest-chart-dates { display: flex; justify-content: space-between; padding: 0 2px 4px 38px; color: #718094; font-size: 10px; }
+.backtest-curve-status { color: #627185; font-size: 10px; }
+.backtest-loading { padding: 14px 2px; color: #8290a1; font-size: 11px; }
+.backtest-test-list { min-height: 0; overflow-y: auto; }
+.backtest-test-row { width: 100%; text-align: left; cursor: pointer; }
+.backtest-test-row.selected { background: #142234; }
+.backtest-test-row:hover { background: #182638; }
+.backtest-test-copy { display: block; min-width: 0; }
+.backtest-test-copy strong, .backtest-test-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backtest-test-copy strong { color: #e4ebf3; font-size: 12px; font-weight: 550; }
+.backtest-test-copy small { margin-top: 4px; color: #8492a3; font-size: 10px; }
+.backtest-test-copy .backtest-status { font-size: 9px; }
+.backtest-status.completed { color: #40d693; }
+.backtest-status.failed { color: #ff8585; }
+.backtest-status.paused, .backtest-status.queued, .backtest-status.running, .backtest-status.checking { color: #f4bd50; }
+.backtest-selected { margin-top: auto; padding-top: 11px; border-top: 1px solid #26313d; }
+.backtest-selected-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #dbe3ed; font-size: 11px; }
+.backtest-selected-title > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backtest-progress { height: 4px; margin: 9px 0; overflow: hidden; border-radius: 3px; background: #273442; }
+.backtest-progress span { display: block; height: 100%; background: #7db5ff; transition: width .25s ease; }
+.backtest-run-error { margin: 8px 0; color: #ff9999; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.backtest-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 10px 0; }
+.backtest-metrics div { min-width: 0; padding: 7px; border: 1px solid #273442; border-radius: 4px; background: #0d141c; }
+.backtest-metrics dt { color: #8290a1; font-size: 9px; }
+.backtest-metrics dd { margin: 3px 0 0; color: #e4ebf3; font-size: 12px; font-variant-numeric: tabular-nums; }
+.backtest-result-note { margin: 8px 0; color: #d9b76b; font-size: 9px; line-height: 1.4; }
+.backtest-run-controls { display: flex; gap: 6px; }
+.backtest-run-controls button { padding: 5px 8px; border: 1px solid #334559; font-size: 10px; }
+.backtest-run-controls button:disabled { opacity: .55; cursor: progress; }
+.backtest-inline-error { padding: 8px 10px; border: 1px solid #763d43; border-radius: 4px; color: #ffc3c3; background: #281a1d; font-size: 11px; }
+.backtest-config-dialog { width: min(760px, calc(100vw - 24px)); max-width: 760px; max-height: min(90vh, 900px); padding: 0; overflow: auto; color: #dbe3ed; background: #101720; border: 1px solid #36475a; border-radius: 8px; box-shadow: 0 18px 65px #000a; }
+.backtest-config-dialog::backdrop { background: #05080dcc; backdrop-filter: blur(2px); }
+.backtest-config-dialog form { padding: 18px; }
+.backtest-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid #26313d; }
+.backtest-modal-head h2 { margin: 0; color: #edf3f9; font-size: 17px; }
+.backtest-modal-head p { margin: 5px 0 0; color: #8290a1; font-size: 11px; }
+.backtest-modal-head > button { padding: 0 7px; color: #aebac9; font-size: 23px; line-height: 1; }
+.backtest-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.backtest-field { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #b7c3d0; font-size: 10px; }
+.backtest-field > input, .backtest-field > select { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #334559; border-radius: 4px; color: #e4ebf3; background: #0c1219; font: inherit; font-size: 12px; }
+.backtest-field > input:focus-visible, .backtest-field > select:focus-visible { outline: 2px solid #7db5ff; outline-offset: 1px; }
+.backtest-field small, .backtest-check-field small { color: #78889a; font-size: 9px; line-height: 1.35; }
+.backtest-param-section { margin-top: 16px; }
+.backtest-param-section h3 { margin: 0 0 4px; color: #dbe3ed; font-size: 12px; }
+.backtest-param-section > p { margin: 0 0 10px; color: #7f8da0; font-size: 10px; }
+.backtest-check-field { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border: 1px solid #2e3b49; border-radius: 4px; }
+.backtest-check-field input { margin-top: 2px; accent-color: #7db5ff; }
+.backtest-check-field strong, .backtest-check-field small { display: block; }
+.backtest-check-field strong { margin-bottom: 4px; color: #b7c3d0; font-size: 10px; font-weight: 500; }
+.backtest-execution-note { margin-top: 14px; padding: 9px 10px; border-left: 2px solid #527eaa; color: #91a0b2; background: #131e2a; font-size: 10px; line-height: 1.45; }
+.backtest-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid #26313d; }
+.backtest-modal-actions button { padding: 8px 11px; border: 1px solid #334559; font-size: 11px; }
+.backtest-modal-actions button[type="submit"] { color: #eaf3ff; border-color: #42658a; background: #19324b; }
+.backtest-modal-actions button:disabled { opacity: .6; cursor: progress; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 620px) { .backtest-form-grid { grid-template-columns: 1fr; } .backtest-config-dialog form { padding: 13px; } .backtest-modal-head { padding-bottom: 10px; } }
 .drawing-settings { position: absolute; z-index: 5; top: 5px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 40px); padding: 5px 8px; border: 1px solid #36475a; border-radius: 4px; background: #17212e; font-size: 11px; white-space: nowrap; }
 .drawing-settings label { display: flex; align-items: center; gap: 4px; }
 .drawing-settings select { color: #dbe3ed; background: #263648; border: 0; border-radius: 3px; font: inherit; }

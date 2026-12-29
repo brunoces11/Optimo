@@ -15,6 +15,50 @@ export type OptionInstrument = { instrument_name: string; expiration_timestamp: 
 export type OptionSummary = { instrument_name: string; bid_price: number | null; ask_price: number | null; creation_timestamp: number };
 export type OptionCandle = { instrument_name: string; start: number; end: number; status: 'ok' | 'no_data'; high: number | null; low: number | null };
 
+export type BacktestParameter = { key: string; label: string; type: 'integer' | 'number' | 'boolean'; default: number | boolean; min: number; max: number; step: number; help: string };
+export type BacktestStrategy = { id: string; name: string; description: string; params: BacktestParameter[] };
+export type BacktestStructure = { id: string; name: string; legs: { side: 'put' | 'call'; position: number; moneyness_pct: number }[] };
+export type BacktestCatalog = { version: number; resolutions: { id: Resolution | '1M' | '3M' | '5M' | '10M'; label: string; seconds: number }[]; strategies: BacktestStrategy[]; option_structures: BacktestStructure[]; defaults: Record<string, number | string>; execution: Record<string, string> };
+export type BacktestRun = { id: string; name: string; status: 'queued' | 'checking' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'; progress: number; cursor_ms: number | null; created_ms: number; updated_ms: number; error: string | null; result: Record<string, unknown> | null; config?: Record<string, unknown> };
+export type BacktestPoint = { seq: number; time_ms: number; spot: number; equity_quote: number | null; equity_btc: number | null; detail?: Record<string, unknown> };
+export type BacktestCurve = { points: BacktestPoint[]; point_count: number; stride: number };
+export type BacktestResults = { points: BacktestPoint[]; trades: Record<string, unknown>[]; next_points_after: number | null; next_trade_offset: number | null; last_seq: number | null };
+
+async function backtestResponse<T>(response: Response, fallback: string): Promise<T> {
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.detail === 'string' ? body.detail : fallback);
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function backtestCatalog(signal?: AbortSignal): Promise<BacktestCatalog> {
+  return backtestResponse(await fetch('/api/backtests/catalog', { signal }), 'Não foi possível carregar as configurações do backtest.');
+}
+
+export async function listBacktests(signal?: AbortSignal): Promise<BacktestRun[]> {
+  const result = await backtestResponse<{ items: BacktestRun[] }>(await fetch('/api/backtests', { signal }), 'Não foi possível carregar os backtests salvos.');
+  if (!Array.isArray(result.items)) throw new Error('Lista de backtests inválida.');
+  return result.items;
+}
+
+export async function createBacktest(name: string, config: Record<string, unknown>, idempotencyKey: string): Promise<BacktestRun> {
+  return backtestResponse(await fetch('/api/backtests', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ name, config }) }), 'Não foi possível criar o backtest.');
+}
+
+export async function backtestCurve(runId: string, signal?: AbortSignal): Promise<BacktestCurve> {
+  return backtestResponse(await fetch(`/api/backtests/${encodeURIComponent(runId)}/results/curve?point_limit=1500`, { signal }), 'Não foi possível carregar a curva.');
+}
+
+export async function backtestResults(runId: string, pointsAfter = -1, tradeOffset = 0, signal?: AbortSignal): Promise<BacktestResults> {
+  const params = new URLSearchParams({ points_after: String(pointsAfter), point_limit: '1000', trade_offset: String(tradeOffset), trade_limit: '100' });
+  return backtestResponse(await fetch(`/api/backtests/${encodeURIComponent(runId)}/results?${params}`, { signal }), 'Não foi possível carregar os resultados.');
+}
+
+export async function controlBacktest(runId: string, action: 'pause' | 'resume' | 'cancel'): Promise<BacktestRun> {
+  return backtestResponse(await fetch(`/api/backtests/${encodeURIComponent(runId)}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }), 'Não foi possível alterar o estado do backtest.');
+}
+
 export async function optionProjection(instruments: string[], time: number, price: number, signal: AbortSignal): Promise<ProjectionResult> {
   const response = await fetch('/api/opcoes/projecao', { method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instrumentos: instruments, instante: time, preco_btc: price }) });

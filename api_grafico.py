@@ -1,7 +1,7 @@
 """API e interface web para a plataforma gráfica."""
 import os
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -9,10 +9,24 @@ from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
 from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle_diario_opcao, transmitir, transmitir_cadeia, projetar_opcoes
+import backtest_store
+from backtest_runner import BacktestWorker
+from backtest_service import catalog as backtest_catalog, normalize_config
 
 app = FastAPI(title='BTC Graph')
 store = CandleStore()
+backtest_worker = BacktestWorker()
 frontend_dist = Path(__file__).resolve().parent / 'frontend' / 'dist'
+
+
+@app.on_event('startup')
+def start_backtest_worker():
+    backtest_worker.start()
+
+
+@app.on_event('shutdown')
+def stop_backtest_worker():
+    backtest_worker.stop()
 
 
 class PedidoProjecao(BaseModel):
@@ -20,6 +34,120 @@ class PedidoProjecao(BaseModel):
     instrumentos: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=100)
     instante: float = Field(gt=0, le=253402300799)
     preco_btc: float = Field(gt=0)
+
+
+class PedidoBacktest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    name: str = Field(min_length=1, max_length=120)
+    config: dict[str, Any]
+
+
+class ControleBacktest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    action: Literal['pause', 'resume', 'cancel']
+
+
+def _backtest_public(run: dict[str, Any], *, include_config: bool = False) -> dict[str, Any]:
+    result = {key: run.get(key) for key in ('id', 'name', 'status', 'progress', 'cursor_ms',
+             'created_ms', 'updated_ms', 'error', 'result')}
+    if include_config:
+        result['config'] = run['config']
+    return result
+
+
+def _check_write_origin(request: Request) -> None:
+    origin = request.headers.get('origin')
+    allowed = {'http://127.0.0.1:5173', 'http://localhost:5173'}
+    allowed.update(item.strip() for item in os.environ.get('OPTIMO_ALLOWED_ORIGINS', '').split(',') if item.strip())
+    if origin and origin not in allowed:
+        raise HTTPException(status_code=403, detail='Origem não autorizada.')
+
+
+@app.get('/api/backtests/catalog')
+def backtests_catalog():
+    return backtest_catalog()
+
+
+@app.get('/api/backtests')
+def list_backtests():
+    try:
+        return {'items': [_backtest_public(item, include_config=True) for item in backtest_store.list_runs()]}
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível carregar os backtests salvos.') from exc
+
+
+@app.post('/api/backtests', status_code=201)
+def create_backtest(pedido: PedidoBacktest, request: Request):
+    _check_write_origin(request)
+    try:
+        config = normalize_config(pedido.config)
+        key = request.headers.get('idempotency-key')
+        if key is not None and (not key.strip() or len(key) > 200):
+            raise ValueError('Chave de idempotência inválida.')
+        run = backtest_store.create_run(pedido.name, config, idempotency_key=key)
+        backtest_worker.wake()
+        return _backtest_public(run, include_config=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível criar o backtest.') from exc
+
+
+@app.get('/api/backtests/{run_id}')
+def get_backtest(run_id: str):
+    try:
+        run = backtest_store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail='Backtest não encontrado.')
+        return _backtest_public(run, include_config=True)
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível carregar o backtest.') from exc
+
+
+@app.get('/api/backtests/{run_id}/results')
+def get_backtest_results(run_id: str, points_after: int = Query(-1, ge=-1),
+                         point_limit: int = Query(1000, ge=1, le=2000),
+                         trade_offset: int = Query(0, ge=0), trade_limit: int = Query(100, ge=1, le=500)):
+    try:
+        result = backtest_store.results_page(run_id, points_after=points_after,
+            point_limit=point_limit, trade_offset=trade_offset, trade_limit=trade_limit)
+        if result is None:
+            raise HTTPException(status_code=404, detail='Backtest não encontrado.')
+        return result
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível carregar os resultados.') from exc
+
+
+@app.get('/api/backtests/{run_id}/results/curve')
+def get_backtest_curve(run_id: str, point_limit: int = Query(1500, ge=100, le=5000)):
+    try:
+        result = backtest_store.result_curve(run_id, point_limit=point_limit)
+        if result is None:
+            raise HTTPException(status_code=404, detail='Backtest não encontrado.')
+        return result
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível carregar a curva do backtest.') from exc
+
+
+@app.post('/api/backtests/{run_id}/control')
+def control_backtest(run_id: str, pedido: ControleBacktest, request: Request):
+    _check_write_origin(request)
+    try:
+        run = backtest_store.request_control(run_id, pedido.action)
+        if run is None:
+            raise HTTPException(status_code=404, detail='Backtest não encontrado.')
+        backtest_worker.wake()
+        return _backtest_public(run, include_config=True)
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível alterar o estado do backtest.') from exc
 
 
 @app.post('/api/opcoes/projecao')

@@ -13,7 +13,8 @@ FROM python:3.14.7-slim AS app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    OPTIMO_BACKTEST_DATABASE=/data/backtest.sqlite3
 
 WORKDIR /app
 
@@ -27,6 +28,7 @@ COPY --chown=10001:10001 . /app
 COPY --from=frontend-build --chown=10001:10001 /build/dist /app/frontend/dist
 
 USER 10001:10001
+VOLUME ["/data"]
 EXPOSE 8765
 
 CMD ["python", "-m", "uvicorn", "api_grafico:app", "--host=0.0.0.0", "--port=8765"]

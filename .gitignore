@@ -15,6 +15,7 @@ env.txt
 /frontend/dist/
 /dados_layouts/
 /dados_opcoes/
+/dados_backtest/
 /internet_radar/
 internet_radar/data/
 internet_radar/logs/
