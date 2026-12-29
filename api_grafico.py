@@ -1,6 +1,7 @@
 """API e interface web para a plataforma gráfica."""
 import os
 from pathlib import Path
+import sqlite3
 from typing import Annotated, Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.staticfiles import StaticFiles
@@ -104,6 +105,21 @@ def get_backtest(run_id: str):
         raise
     except (OSError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail='Não foi possível carregar o backtest.') from exc
+
+
+@app.delete('/api/backtests/{run_id}')
+def delete_backtest(run_id: str, request: Request):
+    _check_write_origin(request)
+    try:
+        if not backtest_store.delete_run(run_id):
+            raise HTTPException(status_code=404, detail='Backtest não encontrado.')
+        return {'id': run_id, 'deleted': True}
+    except HTTPException:
+        raise
+    except backtest_store.ActiveBacktestError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail='Não foi possível excluir o backtest.') from exc
 
 
 @app.get('/api/backtests/{run_id}/results')

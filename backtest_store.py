@@ -144,6 +144,27 @@ def list_runs(path: str | Path | None = None) -> list[dict[str, Any]]:
         return [_decode_run(row) for row in db.execute('SELECT * FROM backtest_runs ORDER BY created_ms DESC')]
 
 
+class ActiveBacktestError(ValueError):
+    """An active run cannot be deleted while the worker may still update it."""
+
+
+def delete_run(run_id: str, path: str | Path | None = None) -> bool:
+    with connect(path) as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT status FROM backtest_runs WHERE id=?', (run_id,)).fetchone()
+        if row is None:
+            db.rollback()
+            return False
+        if row['status'] in {'queued', 'checking', 'running', 'paused'}:
+            db.rollback()
+            raise ActiveBacktestError('Cancele o backtest e aguarde o status final antes de excluí-lo.')
+        db.execute('DELETE FROM backtest_points WHERE run_id=?', (run_id,))
+        db.execute('DELETE FROM backtest_trades WHERE run_id=?', (run_id,))
+        db.execute('DELETE FROM backtest_runs WHERE id=?', (run_id,))
+        db.commit()
+        return True
+
+
 def request_control(run_id: str, action: str, path: str | Path | None = None) -> dict[str, Any] | None:
     if action not in {'pause', 'resume', 'cancel'}:
         raise ValueError('Ação de controle inválida.')

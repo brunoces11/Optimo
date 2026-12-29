@@ -126,7 +126,7 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .backtest-tests { display: flex; flex-direction: column; min-height: 0; padding: 11px 13px; border: 1px solid #202a36; border-radius: 5px; background: #101720; }
 .backtest-tests-heading { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 8px; }
 .backtest-tests-heading > span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #aebac9; background: #1b2632; font-size: 11px; }
-.backtest-test-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 72px; padding: 11px 2px; border-top: 1px solid #26313d; }
+.backtest-test-row { display: flex; align-items: center; gap: 7px; min-height: 72px; padding: 9px 2px; border-top: 1px solid #26313d; }
 .backtest-test-copy { min-width: 0; }
 .backtest-test-copy h3 { overflow: hidden; margin: 0; color: #e4ebf3; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .backtest-test-copy span { display: block; overflow: hidden; margin-top: 4px; color: #8290a1; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
@@ -159,9 +159,15 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .backtest-curve-status { color: #627185; font-size: 10px; }
 .backtest-loading { padding: 14px 2px; color: #8290a1; font-size: 11px; }
 .backtest-test-list { min-height: 0; overflow-y: auto; }
-.backtest-test-row { width: 100%; text-align: left; cursor: pointer; }
+.backtest-test-select { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 0; text-align: left; }
 .backtest-test-row.selected { background: #142234; }
 .backtest-test-row:hover { background: #182638; }
+.backtest-test-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 1px; }
+.backtest-icon-button { display: grid; place-items: center; width: 26px; height: 26px; padding: 5px; color: #8290a1; border: 1px solid transparent; }
+.backtest-icon-button:hover, .backtest-icon-button:focus-visible { color: #dbe3ed; border-color: #334559; }
+.backtest-icon-button.danger:hover, .backtest-icon-button.danger:focus-visible { color: #ff8585; border-color: #653a42; background: #2a1d24; }
+.backtest-icon-button:disabled { color: #536171; cursor: not-allowed; opacity: .55; }
+.backtest-icon-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
 .backtest-test-copy { display: block; min-width: 0; }
 .backtest-test-copy strong, .backtest-test-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backtest-test-copy strong { color: #e4ebf3; font-size: 12px; font-weight: 550; }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
-  backtestCatalog, backtestCurve, controlBacktest, createBacktest, listBacktests,
+  backtestCatalog, backtestCurve, controlBacktest, createBacktest, deleteBacktest, listBacktests,
   type BacktestCatalog, type BacktestCurve, type BacktestParameter, type BacktestRun,
 } from './api';
 
@@ -169,11 +169,13 @@ export default function BacktestScreen({ onBack }: Props) {
   const [curves, setCurves] = useState<Record<string, BacktestCurve>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [editingRunId, setEditingRunId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(initialForm);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const curveVersions = useRef(new Map<string, number>());
@@ -181,7 +183,7 @@ export default function BacktestScreen({ onBack }: Props) {
   const selectedPreset = backtestPresets.find(item => item.id === selectedPresetId) ?? null;
   const strategy = catalog?.strategies.find(item => item.id === form.strategyId);
   const activeRun = runs.find(run => run.id === selectedId) ?? null;
-  const runningCount = runs.filter(run => run.status === 'running' || run.status === 'queued').length;
+  const runningCount = runs.filter(run => ['checking', 'running', 'queued'].includes(run.status)).length;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -240,6 +242,7 @@ export default function BacktestScreen({ onBack }: Props) {
   const openNew = () => {
     setForm(initialForm());
     setSelectedPresetId('');
+    setEditingRunId(null);
     setError('');
     setDialogOpen(true);
   };
@@ -260,6 +263,65 @@ export default function BacktestScreen({ onBack }: Props) {
       params: Object.fromEntries((selectedStrategy?.params ?? []).map(field => [field.key, field.default])),
       optionStructure: preset.optionStructure ?? base.optionStructure,
     });
+  };
+
+  const openEdit = (run: BacktestRun) => {
+    if (!catalog || !run.config) {
+      setError('Não foi possível carregar a configuração desse backtest.');
+      return;
+    }
+    const config = run.config;
+    const asset = config.asset === 'options' ? 'options' : 'spot';
+    const strategyId = typeof config.strategy_id === 'string' ? config.strategy_id : '';
+    const optionStructure = typeof config.option_structure === 'string' ? config.option_structure : '';
+    const preset = backtestPresets.find(item => item.asset === asset && (asset === 'spot'
+      ? item.strategyId === strategyId : item.optionStructure === optionStructure));
+    const selectedStrategy = catalog.strategies.find(item => item.id === strategyId);
+    if (!preset || !selectedStrategy) {
+      setError('Esse backtest usa uma estratégia que não está disponível no catálogo atual.');
+      return;
+    }
+    const base = initialForm();
+    const numberValue = (key: string, fallback: number) => {
+      const value = config[key];
+      return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+    };
+    const dateValue = (key: string, offset: number, fallback: string) => {
+      const value = numberValue(key, Number.NaN);
+      return Number.isFinite(value) ? dateInputValue(new Date(value - offset)) : fallback;
+    };
+    const params = typeof config.params === 'object' && config.params !== null && !Array.isArray(config.params)
+      ? config.params as FormState['params'] : {};
+    setForm({
+      ...base,
+      name: `${run.name} · reexecução`.slice(0, 120),
+      asset,
+      resolution: typeof config.resolution === 'string' ? config.resolution : base.resolution,
+      startDate: dateValue('start_ms', 0, base.startDate),
+      endDate: dateValue('end_ms', 86_400_000, base.endDate),
+      strategyId,
+      params,
+      spotModel: config.spot_model === 'theoretical_short' ? 'theoretical_short' : 'inventory',
+      initialQuote: numberValue('initial_quote', base.initialQuote),
+      initialBtc: numberValue('initial_btc', base.initialBtc),
+      positionSizePct: numberValue('position_size_pct', base.positionSizePct),
+      optionStructure: optionStructure || base.optionStructure,
+      settlementCurrency: config.settlement_currency === 'USDC' ? 'USDC' : 'BTC',
+      contracts: numberValue('contracts', base.contracts),
+      targetDteDays: numberValue('target_dte_days', base.targetDteDays),
+      minDteDays: numberValue('min_dte_days', base.minDteDays),
+      maxDteDays: numberValue('max_dte_days', base.maxDteDays),
+      moneynessAdjustmentPct: numberValue('moneyness_adjustment_pct', base.moneynessAdjustmentPct),
+      feeRatePct: numberValue('fee_rate_pct', base.feeRatePct),
+      slippageBps: numberValue('slippage_bps', base.slippageBps),
+      shortBorrowBpsDaily: numberValue('short_borrow_bps_daily', base.shortBorrowBpsDaily),
+      maxMarkAgeMinutes: numberValue('max_mark_age_minutes', base.maxMarkAgeMinutes),
+    });
+    setSelectedPresetId(preset.id);
+    setEditingRunId(run.id);
+    setSelectedId(run.id);
+    setError('');
+    setDialogOpen(true);
   };
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm(current => ({ ...current, [key]: value }));
@@ -297,6 +359,7 @@ export default function BacktestScreen({ onBack }: Props) {
       const run = await createBacktest(name, config, crypto.randomUUID());
       setSelectedId(run.id);
       setRuns(current => [run, ...current.filter(item => item.id !== run.id)]);
+      setEditingRunId(null);
       setDialogOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível criar o backtest.');
@@ -312,6 +375,29 @@ export default function BacktestScreen({ onBack }: Props) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível alterar esse backtest.');
     } finally { setWorkingId(null); }
+  };
+
+  const removeRun = async (run: BacktestRun) => {
+    if (['queued', 'checking', 'running', 'paused'].includes(run.status)) {
+      setError('Cancele o backtest e aguarde o status final antes de excluí-lo.');
+      return;
+    }
+    if (!window.confirm(`Excluir “${run.name}”? O resultado e as operações desta execução serão removidos permanentemente. O cache compartilhado de mercado será preservado.`)) return;
+    setDeletingId(run.id);
+    setError('');
+    try {
+      await deleteBacktest(run.id);
+      setRuns(current => current.filter(item => item.id !== run.id));
+      setSelectedId(current => current === run.id ? runs.find(item => item.id !== run.id)?.id ?? null : current);
+      setCurves(current => {
+        const next = { ...current };
+        delete next[run.id];
+        return next;
+      });
+      curveVersions.current.delete(run.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível excluir o backtest.');
+    } finally { setDeletingId(null); }
   };
 
   const startMax = dateInputValue(yesterdayUtc());
@@ -335,19 +421,28 @@ export default function BacktestScreen({ onBack }: Props) {
             const result = run.result;
             const returnPct = result?.total_return_pct;
             const isSelected = run.id === selectedId;
-            return <button type="button" key={run.id} className={`backtest-test-row${isSelected ? ' selected' : ''}`}
-              aria-pressed={isSelected} onClick={() => setSelectedId(run.id)}>
-              <span className="backtest-test-copy"><strong>{run.name}</strong>
-                <small>{strategyName(catalog, String(run.config?.strategy_id ?? ''))} · {run.config?.asset === 'options' ? 'Opções' : 'BTC spot'}</small>
-                <small className={`backtest-status ${run.status}`}>{statusLabel[run.status]}{run.status === 'running' || run.status === 'queued' ? ` · ${(run.progress * 100).toFixed(0)}%` : ''}</small>
-              </span>
-              <span className={`backtest-test-result${typeof returnPct === 'number' ? returnPct >= 0 ? ' up' : ' down' : ''}`}>{percent(returnPct)}</span>
-            </button>;
+            const isActive = ['checking', 'running', 'queued', 'paused'].includes(run.status);
+            return <div key={run.id} className={`backtest-test-row${isSelected ? ' selected' : ''}`}>
+              <button type="button" className="backtest-test-select" aria-pressed={isSelected} onClick={() => setSelectedId(run.id)}>
+                <span className="backtest-test-copy"><strong>{run.name}</strong>
+                  <small className={`backtest-status ${run.status}`}>{statusLabel[run.status]}{['checking', 'running', 'queued', 'paused'].includes(run.status) ? ` · ${(run.progress * 100).toFixed(0)}%` : ''}</small>
+                </span>
+                <span className={`backtest-test-result${typeof returnPct === 'number' ? returnPct >= 0 ? ' up' : ' down' : ''}`}>{percent(returnPct)}</span>
+              </button>
+              <div className="backtest-test-actions" aria-label={`Ações de ${run.name}`}>
+                <button type="button" className="backtest-icon-button" aria-label={`Editar ${run.name}`} title="Editar e executar novamente" onClick={() => openEdit(run)}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10.9 2.1 3 3L5 14H2v-3zM9.8 3.2l3 3" /></svg>
+                </button>
+                <button type="button" className="backtest-icon-button danger" aria-label={`Excluir ${run.name}`} title={isActive ? 'Cancele e aguarde o fim antes de excluir' : 'Excluir backtest'} disabled={isActive || deletingId === run.id} onClick={() => void removeRun(run)}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4m2.5 0-.6 10H4.1L3.5 4m2.8 2.2v5.4m3.4-5.4v5.4" /></svg>
+                </button>
+              </div>
+            </div>;
           })}
         </div>
         {activeRun && <section className="backtest-selected" aria-label="Resumo do backtest selecionado">
           <div className="backtest-selected-title"><strong>{activeRun.name}</strong><span className={`backtest-status ${activeRun.status}`}>{statusLabel[activeRun.status]}</span></div>
-          {(activeRun.status === 'running' || activeRun.status === 'queued') && <div className="backtest-progress" role="progressbar" aria-valuenow={Math.round(activeRun.progress * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.max(0, Math.min(100, activeRun.progress * 100))}%` }} /></div>}
+          {['checking', 'running', 'queued'].includes(activeRun.status) && <div className="backtest-progress" role="progressbar" aria-valuenow={Math.round(activeRun.progress * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.max(0, Math.min(100, activeRun.progress * 100))}%` }} /></div>}
           {activeRun.error && <p className="backtest-run-error">{activeRun.error}</p>}
           {activeRun.result && <dl className="backtest-metrics">
             <div><dt>Retorno</dt><dd>{percent(activeRun.result.total_return_pct)}</dd></div>
@@ -359,7 +454,7 @@ export default function BacktestScreen({ onBack }: Props) {
           <div className="backtest-run-controls">
             {activeRun.status === 'running' && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'pause')}>Pausar</button>}
             {(activeRun.status === 'paused' || activeRun.status === 'failed') && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'resume')}>{activeRun.status === 'failed' ? 'Tentar novamente' : 'Continuar'}</button>}
-            {['running', 'queued', 'paused'].includes(activeRun.status) && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'cancel')}>Cancelar</button>}
+            {['checking', 'running', 'queued', 'paused'].includes(activeRun.status) && <button type="button" disabled={workingId === activeRun.id} onClick={() => void control(activeRun, 'cancel')}>Cancelar</button>}
           </div>
         </section>}
         {runningCount > 1 && <div className="backtest-empty-hint">Os dados base Deribit ficam em cache e são reutilizados entre execuções compatíveis.</div>}
@@ -369,7 +464,7 @@ export default function BacktestScreen({ onBack }: Props) {
 
     <dialog ref={dialogRef} className="backtest-config-dialog" aria-labelledby="backtest-modal-title" onCancel={() => setDialogOpen(false)} onClose={() => setDialogOpen(false)}>
       <form onSubmit={event => void submit(event)}>
-        <div className="backtest-modal-head"><div><h2 id="backtest-modal-title">Novo backtest</h2><p>{selectedPreset ? 'Revise os valores do preset; eles ficam registrados nesta execução.' : 'Escolha um preset para abrir seus parâmetros editáveis.'}</p></div><button type="button" aria-label="Fechar" onClick={() => setDialogOpen(false)}>×</button></div>
+        <div className="backtest-modal-head"><div><h2 id="backtest-modal-title">{editingRunId ? 'Editar backtest' : 'Novo backtest'}</h2><p>{editingRunId ? 'Ao confirmar, uma nova execução será criada com estes parâmetros. O resultado original permanece salvo para comparação.' : selectedPreset ? 'Revise os valores do preset; eles ficam registrados nesta execução.' : 'Escolha um preset para abrir seus parâmetros editáveis.'}</p></div><button type="button" aria-label="Fechar" onClick={() => setDialogOpen(false)}>×</button></div>
         {!catalog ? <p>Carregando opções de configuração…</p> : <>
           <div className="backtest-preset-picker">
             <label className="backtest-field"><span>Preset de estratégia</span>
@@ -426,7 +521,7 @@ export default function BacktestScreen({ onBack }: Props) {
           </>}
         </>}
         {error && <div className="backtest-inline-error" role="alert">{error}</div>}
-        <div className="backtest-modal-actions"><button type="button" onClick={() => setDialogOpen(false)}>Cancelar</button>{selectedPreset && <button type="submit" disabled={saving || !catalog}>{saving ? 'Criando…' : 'Criar backtest'}</button>}</div>
+        <div className="backtest-modal-actions"><button type="button" onClick={() => setDialogOpen(false)}>Cancelar</button>{selectedPreset && <button type="submit" disabled={saving || !catalog}>{saving ? 'Iniciando…' : editingRunId ? 'Salvar e executar' : 'Criar backtest'}</button>}</div>
       </form>
     </dialog>
   </section>;

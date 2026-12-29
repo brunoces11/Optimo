@@ -59,6 +59,13 @@ export async function controlBacktest(runId: string, action: 'pause' | 'resume' 
   return backtestResponse(await fetch(`/api/backtests/${encodeURIComponent(runId)}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }), 'Não foi possível alterar o estado do backtest.');
 }
 
+export async function deleteBacktest(runId: string): Promise<void> {
+  await backtestResponse<{ id: string; deleted: boolean }>(
+    await fetch(`/api/backtests/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+    'Não foi possível excluir o backtest.',
+  );
+}
+
 export async function optionProjection(instruments: string[], time: number, price: number, signal: AbortSignal): Promise<ProjectionResult> {
   const response = await fetch('/api/opcoes/projecao', { method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instrumentos: instruments, instante: time, preco_btc: price }) });
