@@ -317,7 +317,7 @@ export default function BacktestScreen({ onBack }: Props) {
   const startMax = dateInputValue(yesterdayUtc());
   return <section className="backtest-screen" aria-labelledby="backtest-title">
     <div className="backtest-screen-top">
-      <div><h1 id="backtest-title">Backtesting</h1><p>Simulações persistidas de BTC spot e opções Deribit</p></div>
+      <div><h1 id="backtest-title">Backtesting</h1></div>
       <button type="button" className="backtest-new" onClick={openNew} disabled={loading || !catalog}>+ Novo backtest</button>
     </div>
     {error && !dialogOpen && <div className="backtest-inline-error" role="alert">{error}</div>}
@@ -365,7 +365,7 @@ export default function BacktestScreen({ onBack }: Props) {
         {runningCount > 1 && <div className="backtest-empty-hint">Os dados base Deribit ficam em cache e são reutilizados entre execuções compatíveis.</div>}
       </aside>
     </div>
-    <div className="backtest-footer"><span>Execução simulada · sem envio de ordens · saída final não é forçada</span><button type="button" onClick={onBack}>Voltar ao gráfico</button></div>
+    <div className="backtest-footer"><button type="button" onClick={onBack}>Voltar ao gráfico</button></div>
 
     <dialog ref={dialogRef} className="backtest-config-dialog" aria-labelledby="backtest-modal-title" onCancel={() => setDialogOpen(false)} onClose={() => setDialogOpen(false)}>
       <form onSubmit={event => void submit(event)}>
