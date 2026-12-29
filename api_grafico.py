@@ -1,4 +1,5 @@
 """API e interface web para a plataforma gráfica."""
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -51,6 +52,33 @@ class ControleBacktest(BaseModel):
 def _backtest_public(run: dict[str, Any], *, include_config: bool = False) -> dict[str, Any]:
     result = {key: run.get(key) for key in ('id', 'name', 'status', 'progress', 'cursor_ms',
              'created_ms', 'updated_ms', 'error', 'result')}
+    metrics = result['result']
+    if isinstance(metrics, dict):
+        metrics = dict(metrics)
+        initial_equity = metrics.get('initial_equity_quote')
+        if initial_equity is None:
+            initial_equity = (run.get('checkpoint') or {}).get('initial_equity_quote')
+        try:
+            initial_equity = float(initial_equity) if initial_equity is not None else None
+            realized_pnl = metrics.get('realized_pnl_quote')
+            realized_pnl = float(realized_pnl) if realized_pnl is not None else None
+        except (TypeError, ValueError, OverflowError):
+            initial_equity = realized_pnl = None
+        if initial_equity is not None and not math.isfinite(initial_equity):
+            initial_equity = None
+        if realized_pnl is not None and not math.isfinite(realized_pnl):
+            realized_pnl = None
+        if initial_equity is not None:
+            metrics['initial_equity_quote'] = initial_equity
+        if metrics.get('realized_pnl_available') is True and realized_pnl is not None:
+            metrics['realized_pnl_return_pct'] = (
+                realized_pnl / initial_equity * 100 if initial_equity is not None and initial_equity > 0 else None)
+        elif run.get('status') == 'completed' and metrics.get('closed_trades') == 0 and initial_equity is not None and initial_equity > 0:
+            # Backfill completed no-trade runs whose older result schema stored no realized P&L.
+            metrics['realized_pnl_quote'] = 0.0
+            metrics['realized_pnl_available'] = True
+            metrics['realized_pnl_return_pct'] = 0.0
+        result['result'] = metrics
     if include_config:
         result['config'] = run['config']
     return result

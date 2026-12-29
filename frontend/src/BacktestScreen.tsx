@@ -419,7 +419,7 @@ export default function BacktestScreen({ onBack }: Props) {
         <div className="backtest-test-list">
           {runs.map(run => {
             const result = run.result;
-            const returnPct = result?.total_return_pct;
+            const returnPct = result?.realized_pnl_return_pct;
             const isSelected = run.id === selectedId;
             const isActive = ['checking', 'running', 'queued', 'paused'].includes(run.status);
             return <div key={run.id} className={`backtest-test-row${isSelected ? ' selected' : ''}`}>
@@ -427,7 +427,7 @@ export default function BacktestScreen({ onBack }: Props) {
                 <span className="backtest-test-copy"><strong>{run.name}</strong>
                   <small className={`backtest-status ${run.status}`}>{statusLabel[run.status]}{['checking', 'running', 'queued', 'paused'].includes(run.status) ? ` · ${(run.progress * 100).toFixed(0)}%` : ''}</small>
                 </span>
-                <span className={`backtest-test-result${typeof returnPct === 'number' ? returnPct >= 0 ? ' up' : ' down' : ''}`}>{percent(returnPct)}</span>
+                <span className={`backtest-test-result${typeof returnPct === 'number' ? returnPct >= 0 ? ' up' : ' down' : ''}`} title="P&L realizado como porcentagem do capital inicial" aria-label={`P&L realizado sobre o capital inicial: ${percent(returnPct)}`}>{percent(returnPct)}</span>
               </button>
               <div className="backtest-test-actions" aria-label={`Ações de ${run.name}`}>
                 <button type="button" className="backtest-icon-button" aria-label={`Editar ${run.name}`} title="Editar e executar novamente" onClick={() => openEdit(run)}>
@@ -445,10 +445,12 @@ export default function BacktestScreen({ onBack }: Props) {
           {['checking', 'running', 'queued'].includes(activeRun.status) && <div className="backtest-progress" role="progressbar" aria-valuenow={Math.round(activeRun.progress * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.max(0, Math.min(100, activeRun.progress * 100))}%` }} /></div>}
           {activeRun.error && <p className="backtest-run-error">{activeRun.error}</p>}
           {activeRun.result && <dl className="backtest-metrics">
-            <div><dt>Retorno</dt><dd>{percent(activeRun.result.total_return_pct)}</dd></div>
+            <div><dt>Retorno total</dt><dd>{percent(activeRun.result.total_return_pct)}</dd></div>
+            <div><dt>Capital inicial</dt><dd>{money(activeRun.result.initial_equity_quote)}</dd></div>
             <div><dt>Drawdown</dt><dd>{percent(typeof activeRun.result.max_drawdown_pct === 'number' ? -activeRun.result.max_drawdown_pct : null)}</dd></div>
             <div><dt>Operações fechadas</dt><dd>{String(activeRun.result.closed_trades ?? 0)}</dd></div>
             <div><dt>P&amp;L realizado</dt><dd>{money(activeRun.result.realized_pnl_quote)}</dd></div>
+            <div><dt>P&amp;L realizado (%)</dt><dd>{percent(activeRun.result.realized_pnl_return_pct)}</dd></div>
           </dl>}
           {activeRun.result && Array.isArray(activeRun.result.warnings) && activeRun.result.warnings.length > 0 && <p className="backtest-result-note">Há lacunas de dados ou margem estimada; retorno e drawdown podem ficar indisponíveis. O gráfico mostra interrupções quando faltam marcações.</p>}
           <div className="backtest-run-controls">

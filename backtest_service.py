@@ -55,6 +55,8 @@ def normalize_config(raw: dict[str, Any]) -> dict[str, Any]:
         raise ValueError('Modelo de operação spot inválido.')
     initial_quote = _number(raw.get('initial_quote', 10000), 'Saldo inicial em USDC', 0, 1e12)
     initial_btc = _number(raw.get('initial_btc', 1), 'Saldo inicial em BTC', 0, 1e9)
+    if initial_quote == 0 and initial_btc == 0:
+        raise ValueError('O capital inicial precisa ser maior que zero.')
     position_size_pct = _number(raw.get('position_size_pct', 10), 'Tamanho por operação (%)', 0.1, 100)
     option_structure = raw.get('option_structure')
     settlement = raw.get('settlement_currency', 'BTC')

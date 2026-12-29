@@ -627,8 +627,15 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
              trades: list[dict[str, Any]]) -> dict[str, Any]:
     closed = [trade for trade in trades if trade['status'] in {'closed', 'settled'}]
     pnl = [float(trade.get('pnl_quote') or 0) for trade in closed]
-    realized_pnl_available = bool(closed) and all(trade.get('pnl_quote') is not None for trade in closed)
+    # Zero closed trades means realized P&L is known to be zero. Open trades
+    # affect total return, but do not make the already-realized amount unknown.
+    realized_pnl_available = all(trade.get('pnl_quote') is not None for trade in closed)
     initial_equity = float(_d(state['initial_equity_quote'])) if state['initial_equity_quote'] is not None else None
+    realized_pnl = sum(pnl) if realized_pnl_available else None
+    realized_pnl_return = (realized_pnl / initial_equity * 100
+                           if realized_pnl is not None and math.isfinite(realized_pnl)
+                           and initial_equity is not None and math.isfinite(initial_equity)
+                           and initial_equity > 0 else None)
     # Retorno depende dos extremos, drawdown da trajetória inteira. Uma marca
     # antiga nunca substitui a avaliação final de uma posição ainda aberta.
     final_equity = points[-1]['equity_quote'] if points else None
@@ -639,11 +646,13 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
     drawdown_available = state['metrics_valid'] and return_available
     wins = sum(value > 0 for value in pnl)
     return {'total_return_pct': total_return * 100 if return_available else None,
+            'initial_equity_quote': initial_equity,
+            'realized_pnl_return_pct': realized_pnl_return,
             'max_drawdown_pct': float(_d(state['max_drawdown']) * 100) if drawdown_available else None,
             'closed_trades': len(closed), 'open_trades': sum(trade['status'] == 'open' for trade in trades),
             'win_rate_pct': wins / len(closed) * 100 if closed else None,
             'net_pnl_quote': final_equity - initial_equity if return_available else None,
-            'realized_pnl_quote': sum(pnl) if realized_pnl_available else None,
+            'realized_pnl_quote': realized_pnl,
             'realized_pnl_available': realized_pnl_available,
             'fees_btc': float(_d(state['fees_btc'])), 'fees_quote': float(_d(state['fees_quote'])),
             'borrow_cost_quote': float(_d(state['borrow_cost_quote'])),
@@ -827,6 +836,8 @@ class BacktestWorker:
         # Do not fabricate an exit at the requested end. Preserve open positions and mark them.
         result_rows = store.results(run['id'], self.db_path) or {'points': [], 'trades': []}
         result = _metrics(state, config, result_rows['points'], result_rows['trades'])
+        if result['realized_pnl_return_pct'] is None:
+            raise RuntimeError('O backtest não pode ser concluído sem capital inicial e P&L realizado calculáveis.')
         store.save_checkpoint(run['id'], self.owner, generation, status='completed', progress=1,
             cursor_ms=state.get('cursor_ms'), checkpoint=state, points=[], trades=[],
             result=result, path=self.db_path)
