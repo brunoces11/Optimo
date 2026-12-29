@@ -14,7 +14,7 @@ import backtest_store
 from backtest_runner import BacktestWorker
 from backtest_service import catalog as backtest_catalog, normalize_config
 
-app = FastAPI(title='BTC Graph')
+app = FastAPI(title='Optimo')
 store = CandleStore()
 backtest_worker = BacktestWorker()
 frontend_dist = Path(__file__).resolve().parent / 'frontend' / 'dist'

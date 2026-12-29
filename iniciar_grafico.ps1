@@ -30,7 +30,7 @@ try {
         } catch { Start-Sleep -Milliseconds 500 }
     }
     if (-not $ready) { throw 'Os servidores nao responderam no prazo esperado.' }
-    Write-Host 'BTC Graph: http://127.0.0.1:5173/'
+    Write-Host 'Optimo: http://127.0.0.1:5173/'
     Write-Host 'Mantenha esta janela aberta. Pressione Ctrl+C para encerrar os servidores iniciados aqui.'
     while (-not $api.HasExited -and -not $ui.HasExited) { Start-Sleep -Seconds 1 }
     throw 'Um dos servidores encerrou.'
