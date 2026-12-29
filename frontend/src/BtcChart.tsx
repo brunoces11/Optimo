@@ -25,6 +25,7 @@ const selectedDrawingColor = (color: string) => {
 };
 
 type Anchor = { time: number; price: number };
+type CanvasView = { time: { from: number; to: number }; price: { from: number; to: number } };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
 type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: ChartCandle[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; selectedDrawingIds: string[]; onSelect: (id: string | null, additive?: boolean) => void; historyAction?: number };
 
@@ -103,6 +104,8 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   }, [onSelect]);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const canvasViews = useRef(new Map<Resolution, CanvasView>());
+  const chartResolution = useRef(resolution);
   const onOlderRef = useRef(onOlder);
   const previous = useRef<{ resolution: string; first: number; length: number; firstItem?: ChartCandle; lastItem?: ChartCandle; penultimateItem?: ChartCandle }>({ resolution: '', first: 0, length: 0 });
   onOlderRef.current = onOlder;
@@ -236,7 +239,11 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       if (serialized !== previousProjection) { previousProjection = serialized; setProjected(next); }
       const pane = chart.paneSize();
       const priceRange = chart.priceScale('right').getVisibleRange();
-      if (priceRange) lastPriceRange.current = priceRange;
+      const timeRange = chart.timeScale().getVisibleLogicalRange();
+      if (priceRange) {
+        lastPriceRange.current = priceRange;
+        if (timeRange) canvasViews.current.set(chartResolution.current, { time: { from: timeRange.from, to: timeRange.to }, price: { from: priceRange.from, to: priceRange.to } });
+      }
       const points = pointsRef.current.flatMap(point => {
         const x = timeCoordinate(chart.timeScale(), candles, point.time, point.kind === 'projection' ? BUCKETS[resolutionRef.current][0] : undefined), y = series.priceToCoordinate(point.price);
         const edge = point.kind === 'projection' ? y : series.priceToCoordinate(point.candleEdge);
@@ -297,6 +304,12 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     if (!chart || !series || !data.length) return;
     const old = previous.current;
     const range = chart.timeScale().getVisibleLogicalRange();
+    const priceScale = chart.priceScale('right');
+    const currentPriceRange = priceScale.getVisibleRange();
+    if (old.resolution !== resolution && range && currentPriceRange) {
+      canvasViews.current.set(chartResolution.current, { time: { from: range.from, to: range.to }, price: { from: currentPriceRange.from, to: currentPriceRange.to } });
+    }
+    const savedView = canvasViews.current.get(resolution);
     const isPrepend = old.resolution === resolution && data[0].time !== old.first && data.length > old.length;
     const last = data[data.length - 1];
     const incremental = old.resolution === resolution && old.length > 1 && data[0] === old.firstItem && (
@@ -307,7 +320,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     if (old.resolution !== resolution || !old.length) {
       futureEnd.current = 0;
       futureSeriesRef.current?.setData([]);
-      if (frozeFuturePrice.current) chart.priceScale('right').setAutoScale(true);
+      if (frozeFuturePrice.current) priceScale.setAutoScale(true);
       frozeFuturePrice.current = false;
     }
     if (incremental) series.update(last);
@@ -318,14 +331,23 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     // Rebuild the time-only suffix as real bars arrive; keep indices aligned.
     if (!incremental || old.lastItem?.time !== last.time) {
       futureEnd.current = 0;
-      extendFuture.current(range?.to);
     }
     if (isPrepend && range) {
       const added = data.length - old.length;
       chart.timeScale().setVisibleLogicalRange({ from: range.from + added, to: range.to + added });
     } else if (old.resolution !== resolution || !old.length) {
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, data.length - 100), to: data.length + 5 });
+      chartResolution.current = resolution;
+      if (savedView) {
+        chart.timeScale().setVisibleLogicalRange(savedView.time);
+        priceScale.setAutoScale(false);
+        priceScale.setVisibleRange(savedView.price);
+        lastPriceRange.current = savedView.price;
+      } else {
+        priceScale.setAutoScale(true);
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, data.length - 100), to: data.length + 5 });
+      }
     }
+    if (!incremental || old.lastItem?.time !== last.time) extendFuture.current(chart.timeScale().getVisibleLogicalRange()?.to ?? range?.to);
   }, [data, resolution]);
 
   const toAnchor = (event: React.PointerEvent<SVGSVGElement>): Anchor | null => {
