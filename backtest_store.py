@@ -400,5 +400,3 @@ def result_curve(run_id: str, *, point_limit: int = 1500,
             ORDER BY seq''', (run_id, stride, run_id)).fetchall()
         return {'points': [json.loads(row['detail_json']) for row in rows],
                 'point_count': total, 'stride': stride}
-
-\n

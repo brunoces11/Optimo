@@ -109,5 +109,3 @@ def catalog() -> dict[str, Any]:
                       'fee_default': '0: taxa precisa ser configurada para refletir o perfil da conta.',
                       'slippage_default': '0 bps: ajuste conforme cenário desejado.'},
     }
-
-\n

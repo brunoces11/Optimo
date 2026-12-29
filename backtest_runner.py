@@ -785,5 +785,3 @@ class BacktestWorker:
         store.save_checkpoint(run['id'], self.owner, generation, status='completed', progress=1,
             cursor_ms=state.get('cursor_ms'), checkpoint=state, points=[], trades=[],
             result=result, path=self.db_path)
-
-\n

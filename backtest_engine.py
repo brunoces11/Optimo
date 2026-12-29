@@ -306,5 +306,3 @@ def strategy_signal(strategy_id: str, candles: list[dict[str, Any]], index: int,
         elif state.get('target_price') and current['close'] <= state['target_price']:
             action, reason = 'exit_short', 'range_target_close'
     return Signal(action, stop_distance if action == 'enter_short' else None, target_price, reason)
-
-\n

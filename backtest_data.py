@@ -311,5 +311,3 @@ def option_universe() -> list[dict[str, Any]]:
         if current is None or item['observed_ms'] < current['observed_ms']:
             merged[item['instrument_name']] = item
     return sorted(merged.values(), key=lambda item: (item['observed_ms'], item['expiration_ms'], item['strike']))
-
-\n
