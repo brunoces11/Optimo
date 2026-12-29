@@ -63,6 +63,29 @@ const money = (value: unknown, currency = 'USDC') => typeof value === 'number' &
   ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(value)} ${currency}` : '—';
 const strategyName = (catalog: BacktestCatalog | null, id: string) => catalog?.strategies.find(item => item.id === id)?.name ?? id;
 
+type BacktestPreset = {
+  id: string;
+  name: string;
+  asset: FormState['asset'];
+  strategyId?: string;
+  optionStructure?: string;
+};
+
+const backtestPresets: BacktestPreset[] = [
+  { id: 'spot-support-breakout', name: 'Rompimento de suporte', asset: 'spot', strategyId: 'support_breakout' },
+  { id: 'spot-downtrend-ma', name: 'Tendência abaixo da média móvel', asset: 'spot', strategyId: 'downtrend_ma' },
+  { id: 'spot-ma-cross', name: 'Cruzamento baixista de médias', asset: 'spot', strategyId: 'ma_cross' },
+  { id: 'spot-failed-pullback', name: 'Pullback que falha em uma tendência de baixa', asset: 'spot', strategyId: 'failed_pullback' },
+  { id: 'spot-bearish-momentum', name: 'Momentum baixista', asset: 'spot', strategyId: 'bearish_momentum' },
+  { id: 'spot-consolidation-breakdown', name: 'Rompimento de consolidação', asset: 'spot', strategyId: 'consolidation_breakdown' },
+  { id: 'option-long-put', name: 'Compra de put', asset: 'options', optionStructure: 'long_put' },
+  { id: 'option-bear-put-spread', name: 'Bear put spread (put debit spread)', asset: 'options', optionStructure: 'bear_put_spread' },
+  { id: 'option-bear-call-spread', name: 'Bear call spread (call credit spread)', asset: 'options', optionStructure: 'bear_call_spread' },
+  { id: 'option-put-ratio', name: 'Put ratio spread', asset: 'options', optionStructure: 'put_ratio' },
+  { id: 'option-put-backspread', name: 'Put backspread', asset: 'options', optionStructure: 'put_backspread' },
+  { id: 'option-protected-risk-reversal', name: 'Risk reversal baixista com risco definido', asset: 'options', optionStructure: 'protected_risk_reversal' },
+];
+
 function PerformanceChart({ title, runs, curves, catalog }: {
   title: string; runs: BacktestRun[]; curves: Record<string, BacktestCurve>; catalog: BacktestCatalog | null;
 }) {
@@ -145,6 +168,7 @@ export default function BacktestScreen({ onBack }: Props) {
   const [runs, setRuns] = useState<BacktestRun[]>([]);
   const [curves, setCurves] = useState<Record<string, BacktestCurve>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState('');
   const [form, setForm] = useState<FormState>(initialForm);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -154,6 +178,7 @@ export default function BacktestScreen({ onBack }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const curveVersions = useRef(new Map<string, number>());
   const refreshBusy = useRef(false);
+  const selectedPreset = backtestPresets.find(item => item.id === selectedPresetId) ?? null;
   const strategy = catalog?.strategies.find(item => item.id === form.strategyId);
   const activeRun = runs.find(run => run.id === selectedId) ?? null;
   const runningCount = runs.filter(run => run.status === 'running' || run.status === 'queued').length;
@@ -213,15 +238,28 @@ export default function BacktestScreen({ onBack }: Props) {
   }), [runs]);
 
   const openNew = () => {
-    const next = initialForm();
-    const firstStrategy = catalog?.strategies.find(item => item.id === next.strategyId) ?? catalog?.strategies[0];
-    if (firstStrategy) {
-      next.strategyId = firstStrategy.id;
-      next.params = Object.fromEntries(firstStrategy.params.map(field => [field.key, field.default]));
-    }
-    setForm(next);
+    setForm(initialForm());
+    setSelectedPresetId('');
     setError('');
     setDialogOpen(true);
+  };
+
+  const choosePreset = (presetId: string) => {
+    setSelectedPresetId(presetId);
+    setError('');
+    const preset = backtestPresets.find(item => item.id === presetId);
+    if (!preset || !catalog) return;
+    const base = initialForm();
+    const strategyId = preset.strategyId ?? 'support_breakout';
+    const selectedStrategy = catalog.strategies.find(item => item.id === strategyId);
+    setForm({
+      ...base,
+      name: `${preset.name} · ${preset.asset === 'spot' ? 'BTC spot' : 'Opções'}`,
+      asset: preset.asset,
+      strategyId,
+      params: Object.fromEntries((selectedStrategy?.params ?? []).map(field => [field.key, field.default])),
+      optionStructure: preset.optionStructure ?? base.optionStructure,
+    });
   };
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm(current => ({ ...current, [key]: value }));
@@ -331,17 +369,35 @@ export default function BacktestScreen({ onBack }: Props) {
 
     <dialog ref={dialogRef} className="backtest-config-dialog" aria-labelledby="backtest-modal-title" onCancel={() => setDialogOpen(false)} onClose={() => setDialogOpen(false)}>
       <form onSubmit={event => void submit(event)}>
-        <div className="backtest-modal-head"><div><h2 id="backtest-modal-title">Novo backtest</h2><p>Os parâmetros ficam salvos junto desta execução.</p></div><button type="button" aria-label="Fechar" onClick={() => setDialogOpen(false)}>×</button></div>
+        <div className="backtest-modal-head"><div><h2 id="backtest-modal-title">Novo backtest</h2><p>{selectedPreset ? 'Revise os valores do preset; eles ficam registrados nesta execução.' : 'Escolha um preset para abrir seus parâmetros editáveis.'}</p></div><button type="button" aria-label="Fechar" onClick={() => setDialogOpen(false)}>×</button></div>
         {!catalog ? <p>Carregando opções de configuração…</p> : <>
+          <div className="backtest-preset-picker">
+            <label className="backtest-field"><span>Preset de estratégia</span>
+              <select value={selectedPresetId} onChange={event => choosePreset(event.target.value)}>
+                <option value="">Selecione o backtest que deseja iniciar</option>
+                <optgroup label="Bitcoin à vista">
+                  {backtestPresets.filter(item => item.asset === 'spot').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </optgroup>
+                <optgroup label="Opções de Bitcoin">
+                  {backtestPresets.filter(item => item.asset === 'options').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </optgroup>
+              </select>
+              {!selectedPreset && <small>Escolha um preset para abrir seus parâmetros editáveis.</small>}
+            </label>
+          </div>
+          {selectedPreset && <>
+          <div className="backtest-preset-selected">
+            <div><strong>{selectedPreset.name}</strong><small>{selectedPreset.asset === 'spot' ? 'Backtest de Bitcoin à vista' : 'Backtest de estrutura de opções'}</small></div>
+            <button type="button" onClick={() => { setSelectedPresetId(''); setError(''); }}>Trocar preset</button>
+          </div>
           <div className="backtest-form-grid">
             <label className="backtest-field"><span>Nome do teste</span><input type="text" maxLength={120} value={form.name} placeholder="Ex.: Rompimento 15m · spot" onChange={event => setField('name', event.target.value)} /></label>
-            <label className="backtest-field"><span>Mercado</span><select value={form.asset} onChange={event => setField('asset', event.target.value as FormState['asset'])}><option value="spot">Bitcoin à vista</option><option value="options">Opções de Bitcoin</option></select></label>
             <label className="backtest-field"><span>Timeframe do sinal</span><select value={form.resolution} onChange={event => setField('resolution', event.target.value)}>{catalog.resolutions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select><small>O padrão é 15 minutos; o timeframe pode ser ajustado.</small></label>
-            <label className="backtest-field"><span>Estratégia</span><select value={form.strategyId} onChange={event => changeStrategy(event.target.value)}>{catalog.strategies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            {selectedPreset.asset === 'options' && <label className="backtest-field"><span>Sinal baixista do Bitcoin</span><select value={form.strategyId} onChange={event => changeStrategy(event.target.value)}>{catalog.strategies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>Define quando a estrutura de opções abre; começa em Rompimento de suporte.</small></label>}
             <label className="backtest-field"><span>Data inicial (UTC)</span><input type="date" value={form.startDate} max={form.endDate || startMax} onChange={event => setField('startDate', event.target.value)} required /></label>
             <label className="backtest-field"><span>Data final (UTC, inclusiva)</span><input type="date" value={form.endDate} min={form.startDate} max={startMax} onChange={event => setField('endDate', event.target.value)} required /><small>A última data padrão é ontem para evitar candle ainda aberto.</small></label>
           </div>
-          {strategy && <section className="backtest-param-section"><h3>Parâmetros da estratégia</h3><p>{strategy.description}</p><div className="backtest-form-grid">{strategy.params.map(field => <ParameterField key={field.key} field={field} value={form.params[field.key] ?? field.default} onChange={value => setForm(current => ({ ...current, params: { ...current.params, [field.key]: value } }))} />)}</div></section>}
+          {strategy && <section className="backtest-param-section"><h3>{selectedPreset.asset === 'options' ? 'Parâmetros do sinal de entrada' : 'Parâmetros da estratégia'}</h3><p>{strategy.description}</p><div className="backtest-form-grid">{strategy.params.map(field => <ParameterField key={field.key} field={field} value={form.params[field.key] ?? field.default} onChange={value => setForm(current => ({ ...current, params: { ...current.params, [field.key]: value } }))} />)}</div></section>}
           <section className="backtest-param-section"><h3>{form.asset === 'spot' ? 'Capital e execução spot' : 'Estrutura e execução de opções'}</h3>
             {form.asset === 'spot' ? <div className="backtest-form-grid">
               <label className="backtest-field"><span>Modelo para sinais de venda</span><select value={form.spotModel} onChange={event => setField('spotModel', event.target.value as FormState['spotModel'])}><option value="inventory">Vender BTC que já possuo</option><option value="theoretical_short">Short teórico com saldo BTC negativo</option></select><small>O segundo modelo é comparativo e não representa spot executável.</small></label>
@@ -352,7 +408,7 @@ export default function BacktestScreen({ onBack }: Props) {
               <label className="backtest-field"><span>Taxa por operação (%)</span><input type="number" min="0" max="10" step="0.001" value={form.feeRatePct} onChange={event => setField('feeRatePct', Number(event.target.value))} required /><small>Informe a taxa da sua conta; padrão 0 não inclui comissão.</small></label>
               <label className="backtest-field"><span>Slippage (bps)</span><input type="number" min="0" max="1000" step="0.1" value={form.slippageBps} onChange={event => setField('slippageBps', Number(event.target.value))} required /></label>
             </div> : <div className="backtest-form-grid">
-              <label className="backtest-field"><span>Estrutura</span><select value={form.optionStructure} onChange={event => setField('optionStructure', event.target.value)}>{catalog.option_structures.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>As pernas são escolhidas no histórico por moneyness relativo ao sinal e mesmo vencimento.</small></label>
+              <div className="backtest-preset-value"><span>Estrutura do preset</span><strong>{catalog.option_structures.find(item => item.id === form.optionStructure)?.name ?? selectedPreset.name}</strong><small>As pernas são escolhidas no histórico por moneyness relativo ao sinal e mesmo vencimento.</small></div>
               <label className="backtest-field"><span>Moeda de liquidação</span><select value={form.settlementCurrency} onChange={event => setField('settlementCurrency', event.target.value as FormState['settlementCurrency'])}><option value="BTC">BTC inversa</option><option value="USDC">USDC linear</option></select></label>
               <label className="backtest-field"><span>Contratos-base por perna</span><input type="number" min="1" max="100000" step="1" value={form.contracts} onChange={event => setField('contracts', Number(event.target.value))} required /></label>
               <label className="backtest-field"><span>Vencimento-alvo (dias)</span><input type="number" min="1" max="365" step="1" value={form.targetDteDays} onChange={event => setField('targetDteDays', Number(event.target.value))} required /></label>
@@ -367,9 +423,10 @@ export default function BacktestScreen({ onBack }: Props) {
             </div>}
           </section>
           <div className="backtest-execution-note">{form.asset === 'spot' ? catalog.execution.rule : catalog.execution.option_multileg} {catalog.execution.zero_volume} As curvas preservam execuções e parâmetros de cada teste.</div>
+          </>}
         </>}
         {error && <div className="backtest-inline-error" role="alert">{error}</div>}
-        <div className="backtest-modal-actions"><button type="button" onClick={() => setDialogOpen(false)}>Fechar</button><button type="submit" disabled={saving || !catalog}>{saving ? 'Criando…' : 'Criar backtest'}</button></div>
+        <div className="backtest-modal-actions"><button type="button" onClick={() => setDialogOpen(false)}>Cancelar</button>{selectedPreset && <button type="submit" disabled={saving || !catalog}>{saving ? 'Criando…' : 'Criar backtest'}</button>}</div>
       </form>
     </dialog>
   </section>;

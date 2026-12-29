@@ -192,6 +192,16 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .backtest-modal-head h2 { margin: 0; color: #edf3f9; font-size: 17px; }
 .backtest-modal-head p { margin: 5px 0 0; color: #8290a1; font-size: 11px; }
 .backtest-modal-head > button { padding: 0 7px; color: #aebac9; font-size: 23px; line-height: 1; }
+.backtest-preset-picker { margin-top: 16px; }
+.backtest-preset-selected { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 15px; padding: 9px 10px; border: 1px solid #2e3b49; border-radius: 4px; background: #131e2a; }
+.backtest-preset-selected strong, .backtest-preset-selected small { display: block; }
+.backtest-preset-selected strong { color: #e4ebf3; font-size: 11px; font-weight: 550; }
+.backtest-preset-selected small { margin-top: 4px; color: #8290a1; font-size: 9px; }
+.backtest-preset-selected button { flex: 0 0 auto; padding: 6px 8px; border: 1px solid #334559; color: #b7c3d0; font-size: 10px; }
+.backtest-preset-value { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 8px 9px; border: 1px solid #334559; border-radius: 4px; background: #0c1219; }
+.backtest-preset-value > span { color: #b7c3d0; font-size: 10px; }
+.backtest-preset-value > strong { color: #e4ebf3; font-size: 12px; font-weight: 500; }
+.backtest-preset-value > small { color: #78889a; font-size: 9px; line-height: 1.35; }
 .backtest-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .backtest-field { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #b7c3d0; font-size: 10px; }
 .backtest-field > input, .backtest-field > select { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #334559; border-radius: 4px; color: #e4ebf3; background: #0c1219; font: inherit; font-size: 12px; }
