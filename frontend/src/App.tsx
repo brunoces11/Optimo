@@ -596,7 +596,11 @@ export default function App() {
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}{layoutMessage === 'Não foi possível carregar o layout.' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</span>}
       <OptionsPanel />
-      <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}>{backtestOpen ? 'Backtest · ativo' : 'Backtest'}</button>
+      <nav className="header-tools" aria-label="Ferramentas">
+        <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-label="Backtest" title="Backtest" aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><path d="M16 7h3v3"/></svg></button>
+        <button type="button" className="header-tool" aria-label="Monitor" title="Monitor"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
+        <button type="button" className="header-tool" aria-label="Chat" title="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
+      </nav>
     </header>
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
