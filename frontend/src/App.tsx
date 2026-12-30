@@ -490,6 +490,23 @@ export default function App() {
         contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) }]);
     }
   };
+  const contractExpiration = (contract: OptionPoint['contracts'][number]) => contract.expiration_timestamp
+    ?? optionInstruments.find(item => item.instrument_name === contract.instrument_name)?.expiration_timestamp;
+  const hasPlottedExpiry = (timestamp: number) => optionPoints.some(point => point.contracts.some(contract => contractExpiration(contract) === timestamp));
+  const removePlottedExpiry = (timestamp: number) => {
+    const removedPointIds = new Set(optionPoints
+      .filter(point => point.contracts.every(contract => contractExpiration(contract) === timestamp))
+      .map(point => point.id));
+    setOptionPoints(current => current.map((point): OptionPoint | null => {
+      if (point.kind === 'historical') {
+        const contracts = point.contracts.filter(contract => contractExpiration(contract) !== timestamp);
+        return contracts.length ? { ...point, contracts } : null;
+      }
+      const contracts = point.contracts.filter(contract => contractExpiration(contract) !== timestamp);
+      return contracts.length ? { ...point, contracts } : null;
+    }).filter((point): point is OptionPoint => point !== null));
+    setSelectedId(current => current && removedPointIds.has(current) ? null : current);
+  };
   const moveOptionPoint = (id: string, anchor: OptionPointDraft) => setOptionPoints(current => current.map(point => {
     if (point.id !== id || point.kind !== anchor.kind) return point;
     if (point.kind === 'historical' && anchor.kind === 'historical') {
@@ -514,6 +531,7 @@ export default function App() {
         {optionCatalogError && <button type="button" className="expiry-error" onClick={() => { setOptionCatalogError(''); setCatalogRetry(value => value + 1); }}>Opções indisponíveis · tentar novamente</button>}
         {expiryDates.map(timestamp => {
           const date = String(timestamp), label = formatExpiry(timestamp), choices = selectedStrikes[date] ?? [];
+          const plotted = hasPlottedExpiry(timestamp);
           const compact = compactDates.includes(date);
           const instruments = optionInstruments.filter(item => item.expiration_timestamp === timestamp).sort((a, b) => a.strike - b.strike || a.option_type.localeCompare(b.option_type));
           const strikes = [...new Set(instruments.map(item => item.strike))];
@@ -524,8 +542,11 @@ export default function App() {
           }
           const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
           return <details key={date} open={openExpiry === date} className="expiry-tab expiry-tab-menu" onToggle={event => { const details = event.currentTarget; if (details.open) { details.parentElement?.querySelectorAll('details[open]').forEach(other => { if (other instanceof window.HTMLDetailsElement && other !== details) other.open = false; }); setOpenExpiry(date); } else setOpenExpiry(current => current === date ? null : current); }}>
-            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) positionStrikeMenu(menu, event.currentTarget); if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{label}</summary>
-            <div ref={element => { const summary = element?.previousElementSibling; if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
+            <summary className={plotted ? 'expiry-has-plotted' : undefined} onClick={event => { const menu = event.currentTarget.parentElement?.querySelector('.strike-menu'); if (menu instanceof window.HTMLElement) positionStrikeMenu(menu, event.currentTarget); if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>
+              {label}{plotted && <span className="expiry-plotted-dot" aria-hidden="true" />}
+            </summary>
+            {plotted && <button type="button" className="expiry-plotted-remove" aria-label={`Remover contratos plotados de ${label}`} title={`Remover contratos plotados de ${label}`} onPointerDown={event => event.stopPropagation()} onClick={event => { event.preventDefault(); event.stopPropagation(); removePlottedExpiry(timestamp); }}>×</button>}
+            <div ref={element => { const summary = element?.parentElement?.querySelector(':scope > summary'); if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
                 <button type="button" className="strike-add" aria-label="Adicionar pontos ao gráfico" aria-pressed={markingOptions} title="Adicionar pontos ao gráfico" onClick={() => { setDrawingTool(null); clearSelection(); setMarkingOptions(true); }}>+</button>
