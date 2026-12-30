@@ -104,6 +104,12 @@ function BitcoinQuote() {
 export default function App() {
   const [backtestOpen, setBacktestOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatResizing, setChatResizing] = useState(false);
+  const [chatWidth, setChatWidth] = useState(() => {
+    const min = Math.min(260, Math.max(180, window.innerWidth * 0.45));
+    return Math.max(min, Math.min(380, window.innerWidth * 0.28));
+  });
+  const chatResizeStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [initialOptions] = useState(readOptionSession);
   const [initialSnapshot] = useState(readOptionSnapshot);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
@@ -330,6 +336,11 @@ export default function App() {
   const resolution = layout?.resolution ?? '1D';
   const expiryDates = [...new Set(optionInstruments.map(item => item.expiration_timestamp))].sort((a, b) => a - b);
   const timezoneDialog = useRef<HTMLDialogElement>(null);
+  const chatWidthMin = Math.min(260, Math.max(180, window.innerWidth * 0.45));
+  const chatWidthMax = Math.min(720, Math.max(chatWidthMin, window.innerWidth - 320));
+  const resizeChatWidth = (width: number) => {
+    setChatWidth(Math.min(chatWidthMax, Math.max(chatWidthMin, width)));
+  };
   const [page, setPage] = useState<Page | null>(null);
   const [data, setData] = useState<ChartCandle[]>([]);
   const [error, setError] = useState('');
@@ -603,7 +614,7 @@ export default function App() {
         <button type="button" className={`header-tool${chatOpen ? ' active' : ''}`} aria-label="Chat" title="Chat" aria-expanded={chatOpen} aria-controls="chat-sidebar" onClick={() => setChatOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
       </nav>
     </header>
-    <div className={`app-workspace${chatOpen ? ' chat-open' : ''}`}>
+    <div className={`app-workspace${chatOpen ? ' chat-open' : ''}${chatResizing ? ' chat-resizing' : ''}`}>
     <div className="app-main-content">
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
@@ -664,7 +675,8 @@ export default function App() {
     </dialog>
     </>}
     </div>
-    <aside id="chat-sidebar" className="chat-sidebar" aria-label="Chat" aria-hidden={!chatOpen}>
+    <aside id="chat-sidebar" className="chat-sidebar" aria-label="Chat" aria-hidden={!chatOpen} style={chatOpen ? { flexBasis: chatWidth } : undefined}>
+      <div className="chat-resize-handle" role="separator" aria-orientation="vertical" aria-label="Redimensionar painel do chat" aria-valuemin={chatWidthMin} aria-valuemax={chatWidthMax} aria-valuenow={Math.round(chatWidth)} tabIndex={chatOpen ? 0 : -1} onPointerDown={event => { if (!chatOpen || event.button !== 0) return; event.preventDefault(); chatResizeStart.current = { pointerId: event.pointerId, x: event.clientX, width: event.currentTarget.parentElement?.getBoundingClientRect().width ?? chatWidth }; setChatResizing(true); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const start = chatResizeStart.current; if (start?.pointerId === event.pointerId) resizeChatWidth(start.width + start.x - event.clientX); }} onPointerUp={event => { if (chatResizeStart.current?.pointerId === event.pointerId) { chatResizeStart.current = null; setChatResizing(false); } }} onPointerCancel={() => { chatResizeStart.current = null; setChatResizing(false); }} onLostPointerCapture={() => { chatResizeStart.current = null; setChatResizing(false); }} onKeyDown={event => { if (event.key === 'ArrowLeft') { event.preventDefault(); resizeChatWidth(chatWidth + 20); } else if (event.key === 'ArrowRight') { event.preventDefault(); resizeChatWidth(chatWidth - 20); } else if (event.key === 'Home') { event.preventDefault(); resizeChatWidth(chatWidthMin); } else if (event.key === 'End') { event.preventDefault(); resizeChatWidth(chatWidthMax); } }} />
       <section className="chat-sidebar-panel" aria-labelledby="chat-sidebar-title">
         <header className="chat-sidebar-header"><h2 id="chat-sidebar-title">Chat</h2><button type="button" aria-label="Fechar chat" title="Fechar chat" tabIndex={chatOpen ? 0 : -1} onClick={() => setChatOpen(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <div className="chat-sidebar-body"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg><span>O chat ficará aqui.</span></div>
