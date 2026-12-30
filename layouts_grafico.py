@@ -21,14 +21,21 @@ class Anchor(BaseModel):
 
 class Drawing(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    tool: Literal['trend', 'horizontal', 'rectangle', 'fibonacci']
+    tool: Literal['trend', 'horizontal', 'rectangle', 'fibonacci', 'polyline', 'polyline_price']
     first: Anchor
     second: Anchor
+    points: list[Anchor] | None = Field(default=None, min_length=2, max_length=1000)
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=80)
     color: str = Field(default='#7db5ff', pattern=r'^#[0-9a-fA-F]{6}$')
     opacity: int = Field(default=100, ge=0, le=100)
     line_width: Literal[0.5, 1, 2, 3, 4, 5, 6] = 1
     line_style: Literal['solid', 'dashed', 'dotted', 'long-dashed'] = 'solid'
+
+    @model_validator(mode='after')
+    def validate_polyline(self):
+        if self.tool in ('polyline', 'polyline_price') and (self.points is None or self.first != self.points[0] or self.second != self.points[-1]):
+            raise ValueError('Polyline requires matching endpoints and at least two points')
+        return self
 
 
 class OptionState(BaseModel):
@@ -40,6 +47,29 @@ class OptionState(BaseModel):
     openExpiry: str | None = None
 
 
+class ViewRange(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    start: float = Field(alias='from')
+    end: float = Field(alias='to')
+
+    @model_validator(mode='after')
+    def ordered(self):
+        if self.start >= self.end:
+            raise ValueError('Invalid visible range')
+        return self
+
+
+class LogicalView(ViewRange):
+    anchor: int
+
+
+class CanvasView(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    time: ViewRange
+    price: ViewRange
+    logical: LogicalView | None = None
+
+
 class Layout(BaseModel):
     model_config = ConfigDict(extra='forbid')
     schema_version: Literal[1, 2] = 2
@@ -49,6 +79,7 @@ class Layout(BaseModel):
     time_zone: Literal['UTC', 'America/Sao_Paulo'] = 'UTC'
     drawings: list[Drawing] = Field(default_factory=list, max_length=10000)
     options: OptionState | None = None
+    canvas_views: dict[Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W'], CanvasView] = Field(default_factory=dict)
 
     @model_validator(mode='before')
     @classmethod
@@ -81,7 +112,7 @@ def _write(path: Path, layout: Layout) -> None:
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, prefix='.layout-', suffix='.tmp', delete=False) as target:
             temporary = target.name
-            json.dump(layout.model_dump(), target, ensure_ascii=False, indent=2, allow_nan=False)
+            json.dump(layout.model_dump(by_alias=True), target, ensure_ascii=False, indent=2, allow_nan=False)
             target.flush()
             os.fsync(target.fileno())
         os.replace(temporary, path)
@@ -111,6 +142,7 @@ def save_layout(layout: Layout) -> Layout:
         if current.revision != layout.revision:
             raise LayoutConflict('O layout foi alterado em outra sessão.')
         options = layout.options if 'options' in layout.model_fields_set else current.options
-        updated = layout.model_copy(update={'revision': current.revision + 1, 'schema_version': 2, 'options': options})
+        canvas_views = layout.canvas_views if 'canvas_views' in layout.model_fields_set else current.canvas_views
+        updated = layout.model_copy(update={'revision': current.revision + 1, 'schema_version': 2, 'options': options, 'canvas_views': canvas_views})
         _write(path, updated)
         return updated

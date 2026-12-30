@@ -61,7 +61,6 @@ const percent = (value: unknown) => typeof value === 'number' && Number.isFinite
   ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
 const money = (value: unknown, currency = 'USDC') => typeof value === 'number' && Number.isFinite(value)
   ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(value)} ${currency}` : '—';
-const strategyName = (catalog: BacktestCatalog | null, id: string) => catalog?.strategies.find(item => item.id === id)?.name ?? id;
 
 type BacktestPreset = {
   id: string;

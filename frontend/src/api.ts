@@ -7,10 +7,11 @@ export function optionCandleEnd(start: number, resolution: string): number | nul
   return Object.prototype.hasOwnProperty.call(resolutionSeconds, resolution) && Number.isFinite(start) ? start + resolutionSeconds[resolution as Resolution] : null;
 }
 export type TimeZone = 'UTC' | 'America/Sao_Paulo';
-export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
-export type Drawing = { id: string; tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number }; color: string; opacity: number; line_width: number; line_style: 'solid' | 'dashed' | 'dotted' | 'long-dashed' };
+export type CanvasView = { time: { from: number; to: number }; price: { from: number; to: number }; logical?: { anchor: number; from: number; to: number } | null };
+export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci' | 'polyline' | 'polyline_price';
+export type Drawing = { id: string; tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number }; points?: { time: number; price: number }[] | null; color: string; opacity: number; line_width: number; line_style: 'solid' | 'dashed' | 'dotted' | 'long-dashed' };
 export type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: OptionPoint[]; openExpiry: string | null };
-export type Layout = { schema_version: 1 | 2; id: 'default'; revision: number; resolution: Resolution; time_zone: TimeZone; drawings: Drawing[]; options?: OptionSession | null };
+export type Layout = { schema_version: 1 | 2; id: 'default'; revision: number; resolution: Resolution; time_zone: TimeZone; drawings: Drawing[]; options?: OptionSession | null; canvas_views?: Partial<Record<Resolution, CanvasView>> };
 export type OptionInstrument = { instrument_name: string; expiration_timestamp: number; strike: number; option_type: 'call' | 'put'; settlement_currency: 'BTC' | 'USDC'; quote_currency: string };
 export type OptionSummary = { instrument_name: string; bid_price: number | null; ask_price: number | null; creation_timestamp: number };
 export type OptionCandle = { instrument_name: string; start: number; end: number; status: 'ok' | 'no_data'; high: number | null; low: number | null };

@@ -474,39 +474,40 @@ export default function App() {
 
   if (!layout) return <main><div className="layout-loading" role="status">{layoutMessage}{layoutMessage !== 'Carregando layout…' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</div></main>;
 
-  const addOptionPoint = (point: OptionPointDraft) => {
+  const addOptionPoints = (points: OptionPointDraft[]) => {
     const names = [...new Set(compactDates.flatMap(date => selectedStrikes[date] ?? []))];
     const instruments = names.map(name => optionInstruments.find(item => item.instrument_name === name))
       .filter((item): item is OptionInstrument => Boolean(item));
     if (!instruments.length) return;
     const contracts = instruments.map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type,
       strike: item.strike, quote_currency: item.settlement_currency, expiration_timestamp: item.expiration_timestamp }));
-    const common = { id: crypto.randomUUID(), resolution };
-    if (point.kind === 'projection') {
-      setOptionPoints(current => [...current, { ...point, ...common, model_version: 1,
-        contracts: contracts.map(row => ({ ...row, state: 'loading', estimate_btc: null, reason: null, reference: null })) }]);
-    } else {
-      setOptionPoints(current => [...current, { ...point, ...common,
-        contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) }]);
-    }
+    setOptionPoints(current => [...current, ...points.map((point): OptionPoint => {
+      const common = { id: crypto.randomUUID(), resolution };
+      return point.kind === 'projection'
+        ? { ...point, ...common, model_version: 1, contracts: contracts.map(row => ({ ...row, state: 'loading', estimate_btc: null, reason: null, reference: null })) }
+        : { ...point, ...common, contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) };
+    })]);
   };
+  const addOptionPoint = (point: OptionPointDraft) => addOptionPoints([point]);
   const contractExpiration = (contract: OptionPoint['contracts'][number]) => contract.expiration_timestamp
     ?? optionInstruments.find(item => item.instrument_name === contract.instrument_name)?.expiration_timestamp;
-  const hasPlottedExpiry = (timestamp: number) => optionPoints.some(point => point.contracts.some(contract => contractExpiration(contract) === timestamp));
-  const removePlottedExpiry = (timestamp: number) => {
+  const activeOptionPoints = optionPoints.filter(point => !point.polylineId || layout.drawings.some(drawing => drawing.id === point.polylineId));
+  const hasPlottedExpiry = (timestamp: number) => activeOptionPoints.some(point => point.contracts.some(contract => contractExpiration(contract) === timestamp));
+  const removePlottedContracts = (matches: (contract: OptionPoint['contracts'][number]) => boolean) => {
     const removedPointIds = new Set(optionPoints
-      .filter(point => point.contracts.every(contract => contractExpiration(contract) === timestamp))
+      .filter(point => point.contracts.every(matches))
       .map(point => point.id));
     setOptionPoints(current => current.map((point): OptionPoint | null => {
       if (point.kind === 'historical') {
-        const contracts = point.contracts.filter(contract => contractExpiration(contract) !== timestamp);
+        const contracts = point.contracts.filter(contract => !matches(contract));
         return contracts.length ? { ...point, contracts } : null;
       }
-      const contracts = point.contracts.filter(contract => contractExpiration(contract) !== timestamp);
+      const contracts = point.contracts.filter(contract => !matches(contract));
       return contracts.length ? { ...point, contracts } : null;
     }).filter((point): point is OptionPoint => point !== null));
     setSelectedId(current => current && removedPointIds.has(current) ? null : current);
   };
+  const removePlottedExpiry = (timestamp: number) => removePlottedContracts(contract => contractExpiration(contract) === timestamp);
   const moveOptionPoint = (id: string, anchor: OptionPointDraft) => setOptionPoints(current => current.map(point => {
     if (point.id !== id || point.kind !== anchor.kind) return point;
     if (point.kind === 'historical' && anchor.kind === 'historical') {
@@ -522,6 +523,20 @@ export default function App() {
         : point.contracts };
     }
     return point;
+  }));
+  const movePolylineCards = (id: string, anchors: (OptionPointDraft | null)[]) => setOptionPoints(current => current.map(point => {
+    if (point.polylineId !== id || point.polylineIndex === undefined) return point;
+    const anchor = anchors[point.polylineIndex];
+    if (!anchor) return point;
+    const changed = point.kind !== anchor.kind || point.time !== anchor.time || point.resolution !== resolution
+      || (anchor.kind === 'projection' && point.price !== anchor.price);
+    const common = { id: point.id, resolution, polylineId: id, polylineIndex: point.polylineIndex, boxOffset: point.boxOffset };
+    if (!changed && point.kind === 'historical' && anchor.kind === 'historical') return { ...point, ...anchor, ...common };
+    if (!changed && point.kind === 'projection' && anchor.kind === 'projection') return { ...point, ...anchor, ...common };
+    const contracts = point.contracts.map(row => ({ instrument_name: row.instrument_name, option_type: row.option_type, strike: row.strike, quote_currency: row.quote_currency, expiration_timestamp: row.expiration_timestamp }));
+    return anchor.kind === 'historical'
+      ? { ...anchor, ...common, contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) }
+      : { ...anchor, ...common, model_version: 1, contracts: contracts.map(row => ({ ...row, state: 'loading', estimate_btc: null, reason: null, reference: null })) };
   }));
 
   return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
@@ -543,14 +558,13 @@ export default function App() {
           const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
           return <details key={date} open={openExpiry === date} className="expiry-tab expiry-tab-menu" onToggle={event => { const details = event.currentTarget; if (details.open) { details.parentElement?.querySelectorAll('details[open]').forEach(other => { if (other instanceof window.HTMLDetailsElement && other !== details) other.open = false; }); setOpenExpiry(date); } else setOpenExpiry(current => current === date ? null : current); }}>
             <summary className={plotted ? 'expiry-has-plotted' : undefined} onClick={event => { const menu = event.currentTarget.parentElement?.querySelector('.strike-menu'); if (menu instanceof window.HTMLElement) positionStrikeMenu(menu, event.currentTarget); if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>
-              {label}{plotted && <span className="expiry-plotted-dot" aria-hidden="true" />}
+              {label}{plotted && <><span className="expiry-plotted-dot" aria-hidden="true" /><button type="button" className="expiry-plotted-remove" aria-label={`Remover contratos plotados de ${label}`} title={`Remover contratos plotados de ${label}`} onPointerDown={event => event.stopPropagation()} onClick={event => { event.preventDefault(); event.stopPropagation(); removePlottedExpiry(timestamp); }}>×</button></>}
             </summary>
-            {plotted && <button type="button" className="expiry-plotted-remove" aria-label={`Remover contratos plotados de ${label}`} title={`Remover contratos plotados de ${label}`} onPointerDown={event => event.stopPropagation()} onClick={event => { event.preventDefault(); event.stopPropagation(); removePlottedExpiry(timestamp); }}>×</button>}
             <div ref={element => { const summary = element?.parentElement?.querySelector(':scope > summary'); if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
                 <button type="button" className="strike-add" aria-label="Adicionar pontos ao gráfico" aria-pressed={markingOptions} title="Adicionar pontos ao gráfico" onClick={() => { setDrawingTool(null); clearSelection(); setMarkingOptions(true); }}>+</button>
-                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); if (optionPoints.some(point => point.id === selectedId)) setSelectedId(null); setOptionPoints([]); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
+                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); removePlottedExpiry(timestamp); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               {optionCatalogError && <div className="strike-error" role="alert">{optionCatalogError}</div>}
               {optionSummaryError && <div className="strike-error" role="status">{optionSummaryError}</div>}
@@ -567,11 +581,11 @@ export default function App() {
                   const markerTop = btcUsdIndex !== null && index === 0 && btcUsdIndex < strike ? '0%' : '100%';
                   const outside = btcUsdIndex !== null && (btcUsdIndex < strikes[0] || btcUsdIndex > strikes[strikes.length - 1]);
                   return <tr key={strike}>
-                  <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
+                  <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={event => { if (!event.currentTarget.checked) removePlottedContracts(contract => contract.instrument_name === call.instrument_name); toggleStrike(date, call.instrument_name); }} />}</td>
                   <td className={quoteClass('bid', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.bid_price, call?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.ask_price, call?.settlement_currency, btcUsdIndex)}</td>
                   <td>{price}{showIndex && <span className="strike-index-line" style={{ top: markerTop }} aria-label={`Índice BTC/USD: ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(btcUsdIndex)}${outside ? ', fora da faixa de strikes' : ''}`} title={`Último índice BTC/USD disponível${outside ? ' · fora da faixa de strikes' : ''}`}><span className="strike-index-value">{outside ? (btcUsdIndex < strikes[0] ? '‹ ' : '› ') : ''}{new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(btcUsdIndex)}</span></span>}</td>
                   <td className={quoteClass('bid', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.bid_price, put?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.ask_price, put?.settlement_currency, btcUsdIndex)}</td>
-                  <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
+                  <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={event => { if (!event.currentTarget.checked) removePlottedContracts(contract => contract.instrument_name === put.instrument_name); toggleStrike(date, put.instrument_name); }} />}</td>
                 </tr>; })}</tbody>
               </table></div>
               <div className="strike-menu-actions"><button type="button" onClick={event => { if (choices.length) { setCompactDates(current => [...current.filter(item => item !== date), date]); setDrawingTool(null); clearSelection(); setMarkingOptions(true); } else { const details = event.currentTarget.closest('details'); if (details) details.open = false; } }}>OK</button></div>
@@ -592,6 +606,8 @@ export default function App() {
         </div>
         <div className="toolbar-separator" aria-hidden="true" />
         <div className="drawing-tools">
+        <button type="button" aria-label="Polyline" title="Polyline: clique para adicionar pontos; botão direito, clique duplo ou Enter para finalizar; Esc cancela" aria-pressed={drawingTool === 'polyline'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'polyline' ? null : 'polyline'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 9 7 15 15 21 5"/><circle cx="3" cy="17" r="1.5"/><circle cx="9" cy="7" r="1.5"/><circle cx="15" cy="15" r="1.5"/><circle cx="21" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Polyline com preços" title="Polyline com preços: clique para adicionar pontos; botão direito, clique duplo ou Enter para finalizar; Esc cancela" aria-pressed={drawingTool === 'polyline_price'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'polyline_price' ? null : 'polyline_price'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 9 7 15 15 21 5"/><circle cx="3" cy="17" r="1.5"/><circle cx="9" cy="7" r="1.5"/><circle cx="15" cy="15" r="1.5"/><circle cx="21" cy="5" r="1.5"/><text x="16" y="23" style={{ fill: 'currentColor', stroke: 'none', fontSize: '10px', fontWeight: 700 }}>$</text></svg></button>
         <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
         <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
         <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setMarkingOptions(false); clearSelection(); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
@@ -627,7 +643,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} onMoveOptionPoint={moveOptionPoint} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={activeOptionPoints} onOptionPoint={addOptionPoint} onPolylineCards={addOptionPoints} onMovePolylineCards={movePolylineCards} onMoveOptionPoint={moveOptionPoint} onMoveOptionBox={(id, boxOffset) => setOptionPoints(points => points.map(point => point.id === id ? { ...point, boxOffset } : point))} savedCanvasViews={layout.canvas_views} canvasViewsReady={layoutLoaded} onCanvasViewsChange={canvas_views => updateLayout(current => JSON.stringify(current.canvas_views ?? {}) === JSON.stringify(canvas_views) ? {} : { canvas_views })} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

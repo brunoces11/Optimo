@@ -11,7 +11,7 @@ export type ProjectionContract = Contract & {
   expiration_timestamp?: number; state: 'loading' | 'ok' | 'unavailable' | 'unsupported' | 'out_of_range' | 'error';
   estimate_btc: number | null; reason: string | null; reference: ScenarioReference | null;
 };
-type Anchor = { time: number; price: number; placement: 'above' | 'below' };
+type Anchor = { time: number; price: number; placement: 'above' | 'below'; polylineId?: string; polylineIndex?: number; boxOffset?: { x: number; y: number } };
 export type OptionPointDraft = (Anchor & { kind: 'historical'; candleEdge: number }) | (Anchor & { kind: 'projection' });
 export type HistoricalPoint = Anchor & { kind: 'historical'; id: string; resolution: Resolution; candleEdge: number; contracts: HistoricalContract[] };
 export type ProjectionPoint = Anchor & { kind: 'projection'; id: string; resolution: Resolution; model_version: 1; contracts: ProjectionContract[] };
@@ -60,7 +60,9 @@ export function restoreOptionPoints(value: unknown): OptionPoint[] {
       || !point.contracts.length || !point.contracts.every(contractValid)
       || new Set(point.contracts.map(row => row.instrument_name)).size !== point.contracts.length) return [];
     ids.add(point.id);
-    const anchor = { id: point.id, time: point.time, price: point.price, resolution: point.resolution as Resolution, placement: point.placement as 'above' | 'below' };
+    const link = typeof point.polylineId === 'string' && point.polylineId.length > 0 && point.polylineId.length <= 80 && typeof point.polylineIndex === 'number' && Number.isInteger(point.polylineIndex) && point.polylineIndex >= 0 && point.polylineIndex < 1000 ? { polylineId: point.polylineId, polylineIndex: point.polylineIndex } : {};
+    const offset = record(point.boxOffset) && finite(point.boxOffset.x) && finite(point.boxOffset.y) ? { boxOffset: { x: point.boxOffset.x, y: point.boxOffset.y } } : {};
+    const anchor = { id: point.id, time: point.time, price: point.price, resolution: point.resolution as Resolution, placement: point.placement as 'above' | 'below', ...link, ...offset };
     if (point.kind === 'projection') {
       if (point.model_version !== 1) return [];
       const names = point.contracts.map(row => row.instrument_name);

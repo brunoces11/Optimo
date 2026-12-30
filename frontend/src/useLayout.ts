@@ -26,7 +26,7 @@ const readPreview = (): Layout | null => {
 const writePreview = (layout: Layout) => {
   try { window.sessionStorage.setItem(PREVIEW_KEY, JSON.stringify(layout)); } catch { /* Storage may be unavailable. */ }
 };
-const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings) && JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null);
+const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings) && JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null) && JSON.stringify(a.canvas_views ?? {}) === JSON.stringify(b.canvas_views ?? {});
 
 export function useLayout() {
   const [layout, setLayout] = useState<Layout | null>(() => readDraft()?.layout ?? readPreview());
@@ -76,7 +76,7 @@ export function useLayout() {
     return () => controller.abort();
   }, [attempt]);
 
-  const update = useCallback((input: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options'>> | ((layout: Layout) => Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options'>>)) => {
+  const update = useCallback((input: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options' | 'canvas_views'>> | ((layout: Layout) => Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options' | 'canvas_views'>>)) => {
     if (!current.current) return;
     const changes = typeof input === 'function' ? input(current.current) : input;
     if (!Object.keys(changes).length) return;

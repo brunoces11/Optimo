@@ -9,6 +9,35 @@ import layouts_grafico as layouts
 
 
 class LayoutTests(unittest.TestCase):
+    def test_canvas_views_survive_reload_and_older_clients(self):
+        original = layouts.load_layout()
+        views = {'8H': {'time': {'from': 100, 'to': 200}, 'price': {'from': 10, 'to': 30}, 'logical': {'anchor': 180, 'from': -12.5, 'to': 4.5}},
+                 '1D': {'time': {'from': 10, 'to': 300}, 'price': {'from': -5, 'to': 40}}}
+        edited = layouts.Layout.model_validate({**original.model_dump(by_alias=True), 'canvas_views': views})
+        saved = layouts.save_layout(edited)
+        self.assertEqual(layouts.load_layout().canvas_views['8H'].model_dump(by_alias=True), views['8H'])
+        self.assertEqual(layouts.load_layout().canvas_views['1D'].time.start, 10)
+        older_client = layouts.Layout.model_validate(saved.model_dump(by_alias=True, exclude={'canvas_views'}))
+        self.assertEqual(layouts.save_layout(older_client).canvas_views, saved.canvas_views)
+        with self.assertRaises(ValueError):
+            layouts.Layout.model_validate({**saved.model_dump(by_alias=True), 'canvas_views': {'1D': {'time': {'from': 5, 'to': 5}, 'price': {'from': 10, 'to': 30}}}})
+
+    def test_polyline_round_trip_and_validation(self):
+        original = layouts.load_layout()
+        points = [layouts.Anchor(time=1, price=10), layouts.Anchor(time=2, price=20), layouts.Anchor(time=3, price=15)]
+        drawing = layouts.Drawing(tool='polyline', first=points[0], second=points[-1], points=points)
+        saved = layouts.save_layout(original.model_copy(update={'drawings': [drawing]}))
+        self.assertEqual(layouts.load_layout(), saved)
+        self.assertEqual(layouts.load_layout().drawings[0].points, points)
+        with self.assertRaises(ValueError):
+            layouts.Drawing(tool='polyline', first=points[0], second=points[-1], points=points[:1])
+        with self.assertRaises(ValueError):
+            layouts.Drawing(tool='polyline', first=points[0], second=points[1], points=points)
+        priced = layouts.Drawing(tool='polyline_price', first=points[0], second=points[-1], points=points)
+        self.assertEqual(layouts.Drawing.model_validate(priced.model_dump()), priced)
+        with self.assertRaises(ValueError):
+            layouts.Drawing(tool='polyline_price', first=points[0], second=points[-1])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
