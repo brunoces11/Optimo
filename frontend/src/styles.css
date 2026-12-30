@@ -15,6 +15,30 @@
 .expiry-tab-menu > summary::-webkit-details-marker { display: none; }
 .expiry-tab-menu > summary:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
 .expiry-tab-menu[open] { color: #e4ebf3; background: #223244; }
+.plot-sets-menu { position: relative; display: block; flex: 0 0 auto; align-self: stretch; }
+.plot-sets-trigger { display: grid; place-items: center; width: 30px; height: 100%; padding: 0; color: #7db5ff; }
+.plot-sets-trigger:hover, .plot-sets-menu.open .plot-sets-trigger { color: #dbe3ed; background: #172b42; }
+.plot-sets-trigger:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
+.plot-sets-trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.plot-sets-dropdown { position: fixed; top: 32.4px; z-index: 20; max-height: min(72vh, 560px); overflow-y: auto; padding: 8px; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 0 5px 5px; box-shadow: 0 6px 18px #0008; }
+.plot-sets-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 8px; border-bottom: 1px solid #263647; }
+.plot-sets-heading strong { font-size: 12px; font-weight: 600; }
+.plot-set-new { flex: 0 0 auto; padding: 5px 7px; color: #a9cfff; background: #1b2d40; border: 1px solid #334b64; font-size: 11px; }
+.plot-set-list { display: grid; gap: 3px; margin: 6px 0 0; padding: 0; list-style: none; }
+.plot-set-list li { display: flex; align-items: center; gap: 4px; min-height: 38px; padding: 2px 3px 2px 7px; border: 1px solid transparent; border-radius: 4px; }
+.plot-set-list li.active { background: #1b2d40; border-color: #2e4660; }
+.plot-set-select { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 4px 2px; text-align: left; }
+.plot-set-select strong { overflow: hidden; max-width: 100%; color: #dbe3ed; font-size: 11px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.plot-set-select small { color: #8290a1; font-size: 10px; }
+.plot-set-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 1px; opacity: 0; }
+.plot-set-list li:hover .plot-set-actions, .plot-set-list li:focus-within .plot-set-actions { opacity: 1; }
+.plot-set-actions button { display: grid; place-items: center; width: 25px; height: 25px; padding: 5px; color: #8290a1; }
+.plot-set-actions button:hover, .plot-set-actions button:focus-visible { color: #dbe3ed; background: #263647; }
+.plot-set-actions button.danger:hover, .plot-set-actions button.danger:focus-visible { color: #ff8585; background: #2a1d24; }
+.plot-set-actions svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.plot-set-name-input { flex: 1 1 auto; min-width: 0; padding: 5px 6px; color: #e4ebf3; background: #0c1016; border: 1px solid #7db5ff; border-radius: 3px; font: inherit; font-size: 11px; }
+.plot-set-empty, .plot-set-error { margin: 9px 3px 3px; color: #8290a1; font-size: 11px; }
+.plot-set-error { color: #ef8f8f; }
 .strike-menu { position: fixed; top: 32.4px; z-index: 10; display: flex; flex-direction: column; width: 440px; max-width: calc(100vw - 12px); height: auto; max-height: calc(100vh - 32.4px); max-height: calc(100dvh - 32.4px); overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
 .strike-menu-table { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }

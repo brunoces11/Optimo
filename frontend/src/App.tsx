@@ -30,6 +30,34 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
 type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<string, OptionSummary>; btcUsdIndex: number | null };
 const optionSessionKey = 'btc-graph:options-session-v1';
 const optionSnapshotKey = 'btc-graph:option-quotes-v1';
+const plotSetsKey = 'btc-graph:plot-sets-v1';
+type PlotSet = { id: string; name: string; optionPoints: OptionPoint[]; selectedStrikes: Record<string, string[]>; compactDates: string[] };
+type PlotSetState = { activeId: string | null; sets: PlotSet[]; initialized: boolean };
+const nextPlotSetName = (sets: PlotSet[]) => {
+  let index = 1;
+  while (sets.some(item => item.name === `Conjunto ${index}`)) index += 1;
+  return `Conjunto ${index}`;
+};
+const readPlotSetState = (): PlotSetState => {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(plotSetsKey) ?? 'null');
+    if (!value || value.version !== 1 || !Array.isArray(value.sets)) return { activeId: null, sets: [], initialized: false };
+    const ids = new Set<string>();
+    const sets: PlotSet[] = value.sets.flatMap((item: unknown): PlotSet[] => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+      const row = item as Record<string, unknown>;
+      if (typeof row.id !== 'string' || !row.id || ids.has(row.id) || typeof row.name !== 'string' || !Array.isArray(row.optionPoints)
+        || !row.selectedStrikes || typeof row.selectedStrikes !== 'object' || Array.isArray(row.selectedStrikes) || !Array.isArray(row.compactDates)
+        || !Object.values(row.selectedStrikes).every(names => Array.isArray(names) && names.every(name => typeof name === 'string'))
+        || !row.compactDates.every(date => typeof date === 'string')) return [];
+      ids.add(row.id);
+      return [{ id: row.id, name: row.name.trim().slice(0, 60) || 'Conjunto sem nome', optionPoints: restoreOptionPoints(row.optionPoints),
+        selectedStrikes: row.selectedStrikes as Record<string, string[]>, compactDates: row.compactDates as string[] }];
+    });
+    const activeId = typeof value.activeId === 'string' && sets.some(item => item.id === value.activeId) ? value.activeId : sets[0]?.id ?? null;
+    return { activeId, sets, initialized: value.initialized === true || sets.length > 0 };
+  } catch { return { activeId: null, sets: [], initialized: false }; }
+};
 const readOptionSnapshot = (): OptionSnapshot | null => {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(optionSnapshotKey) ?? 'null');
@@ -112,6 +140,12 @@ export default function App() {
   const chatResizeStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [initialOptions] = useState(readOptionSession);
   const [initialSnapshot] = useState(readOptionSnapshot);
+  const [plotSetState, setPlotSetState] = useState<PlotSetState>(readPlotSetState);
+  const [plotSetError, setPlotSetError] = useState('');
+  const [editingPlotSetId, setEditingPlotSetId] = useState<string | null>(null);
+  const [plotSetNameDraft, setPlotSetNameDraft] = useState('');
+  const [plotSetsOpen, setPlotSetsOpen] = useState(false);
+  const [plotSetsMenuLeft, setPlotSetsMenuLeft] = useState(6);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
   const [compactDates, setCompactDates] = useState<string[]>(initialOptions?.compactDates ?? []);
   const [markingOptions, setMarkingOptions] = useState(initialOptions?.markingOptions ?? false);
@@ -132,21 +166,66 @@ export default function App() {
   const [optionsHydrated, setOptionsHydrated] = useState(false);
   useEffect(() => {
     if (!layoutLoaded || !layout || optionsHydrated) return;
-    const saved = layout.options ?? initialOptions;
-    if (saved) {
-      setSelectedStrikes(saved.selectedStrikes);
-      setCompactDates(saved.compactDates);
-      setMarkingOptions(saved.markingOptions);
-      setOptionPoints(restoreOptionPoints(saved.optionPoints));
-      setOpenExpiry(saved.openExpiry);
+    const activeSet = plotSetState.sets.find(item => item.id === plotSetState.activeId);
+    if (activeSet) {
+      const saved = layout.options ?? initialOptions;
+      setSelectedStrikes(activeSet.selectedStrikes);
+      setCompactDates(activeSet.compactDates);
+      setMarkingOptions(initialOptions?.markingOptions ?? saved?.markingOptions ?? false);
+      setOptionPoints(activeSet.optionPoints);
+      setOpenExpiry(initialOptions?.openExpiry ?? saved?.openExpiry ?? null);
+    } else if (plotSetState.initialized) {
+      setSelectedStrikes({});
+      setCompactDates([]);
+      setMarkingOptions(false);
+      setOptionPoints([]);
+      setOpenExpiry(null);
+    } else {
+      const saved = layout.options ?? initialOptions;
+      if (saved) {
+        const restoredPoints = restoreOptionPoints(saved.optionPoints);
+        setSelectedStrikes(saved.selectedStrikes);
+        setCompactDates(saved.compactDates);
+        setMarkingOptions(saved.markingOptions);
+        setOptionPoints(restoredPoints);
+        setOpenExpiry(saved.openExpiry);
+        if (restoredPoints.length) {
+          const id = crypto.randomUUID();
+          setPlotSetState({ activeId: id, sets: [{ id, name: 'Conjunto 1', optionPoints: restoredPoints, selectedStrikes: saved.selectedStrikes, compactDates: saved.compactDates }], initialized: true });
+        }
+      }
     }
     setOptionsHydrated(true);
-  }, [layoutLoaded, layout, optionsHydrated, initialOptions]);
+  }, [layoutLoaded, layout, optionsHydrated, initialOptions, plotSetState]);
   useEffect(() => {
     if (!optionsHydrated) return;
     const options = { selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry };
     updateLayout(current => JSON.stringify(current.options ?? null) === JSON.stringify(options) ? {} : { options });
   }, [optionsHydrated, selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry, updateLayout]);
+  useEffect(() => {
+    if (!optionsHydrated) return;
+    setPlotSetState(current => {
+      let activeId = current.activeId;
+      let sets = current.sets;
+      if (!sets.some(item => item.id === activeId) && optionPoints.length) {
+        activeId = crypto.randomUUID();
+        const name = `Conjunto ${sets.length + 1}`;
+        sets = [...sets, { id: activeId, name, optionPoints, selectedStrikes, compactDates }];
+      } else if (activeId) {
+        sets = sets.map(item => item.id === activeId && (item.optionPoints !== optionPoints || item.selectedStrikes !== selectedStrikes || item.compactDates !== compactDates)
+          ? { ...item, optionPoints, selectedStrikes, compactDates } : item);
+      }
+      const initialized = current.initialized || Boolean(activeId || sets.length);
+      return activeId === current.activeId && sets === current.sets && initialized === current.initialized ? current : { activeId, sets, initialized };
+    });
+  }, [optionsHydrated, optionPoints, selectedStrikes, compactDates]);
+  useEffect(() => {
+    if (!optionsHydrated) return;
+    try {
+      window.localStorage.setItem(plotSetsKey, JSON.stringify({ version: 1, ...plotSetState }));
+      setPlotSetError('');
+    } catch { setPlotSetError('Não foi possível salvar os conjuntos neste navegador.'); }
+  }, [optionsHydrated, plotSetState]);
   useLayoutEffect(() => {
     try { window.sessionStorage.setItem(optionSessionKey, JSON.stringify({ selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry })); } catch { /* Storage may be unavailable. */ }
   }, [selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry]);
@@ -486,6 +565,49 @@ export default function App() {
 
   if (!layout) return <main><div className="layout-loading" role="status">{layoutMessage}{layoutMessage !== 'Carregando layout…' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</div></main>;
 
+  const activatePlotSet = (id: string) => {
+    const selected = plotSetState.sets.find(item => item.id === id);
+    if (!selected) return;
+    setPlotSetState(current => ({ ...current, activeId: id }));
+    setOptionPoints(restoreOptionPoints(selected.optionPoints));
+    setSelectedStrikes(selected.selectedStrikes);
+    setCompactDates(selected.compactDates);
+    setMarkingOptions(false);
+    setOpenExpiry(null);
+    setDrawingTool(null);
+    clearSelection();
+  };
+  const createPlotSet = () => {
+    const id = crypto.randomUUID();
+    const item: PlotSet = { id, name: nextPlotSetName(plotSetState.sets), optionPoints: [], selectedStrikes: {}, compactDates: [] };
+    setPlotSetState(current => ({ activeId: id, sets: [...current.sets, item], initialized: true }));
+    setOptionPoints([]);
+    setSelectedStrikes({});
+    setCompactDates([]);
+    setMarkingOptions(false);
+    setOpenExpiry(null);
+    setDrawingTool(null);
+    clearSelection();
+  };
+  const renamePlotSet = (id: string, value: string) => {
+    const name = value.trim().slice(0, 60);
+    if (!name) return;
+    setPlotSetState(current => ({ ...current, sets: current.sets.map(item => item.id === id ? { ...item, name } : item) }));
+  };
+  const deletePlotSet = (id: string) => {
+    const remaining = plotSetState.sets.filter(item => item.id !== id);
+    if (plotSetState.activeId === id) {
+      const replacement = remaining[0];
+      setPlotSetState({ activeId: replacement?.id ?? null, sets: remaining, initialized: true });
+      setOptionPoints(replacement?.optionPoints ?? []);
+      setSelectedStrikes(replacement?.selectedStrikes ?? {});
+      setCompactDates(replacement?.compactDates ?? []);
+      setMarkingOptions(false);
+      setOpenExpiry(null);
+      setDrawingTool(null);
+      clearSelection();
+    } else setPlotSetState(current => ({ ...current, sets: current.sets.filter(item => item.id !== id) }));
+  };
   const addOptionPoints = (points: OptionPointDraft[]) => {
     const names = [...new Set(compactDates.flatMap(date => selectedStrikes[date] ?? []))];
     const instruments = names.map(name => optionInstruments.find(item => item.instrument_name === name))
