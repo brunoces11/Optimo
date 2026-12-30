@@ -103,6 +103,7 @@ function BitcoinQuote() {
 
 export default function App() {
   const [backtestOpen, setBacktestOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [initialOptions] = useState(readOptionSession);
   const [initialSnapshot] = useState(readOptionSnapshot);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
@@ -599,9 +600,11 @@ export default function App() {
       <nav className="header-tools" aria-label="Ferramentas">
         <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-label="Backtest" title="Backtest" aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><path d="M16 7h3v3"/></svg></button>
         <button type="button" className="header-tool" aria-label="Monitor" title="Monitor"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
-        <button type="button" className="header-tool" aria-label="Chat" title="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
+        <button type="button" className={`header-tool${chatOpen ? ' active' : ''}`} aria-label="Chat" title="Chat" aria-expanded={chatOpen} aria-controls="chat-sidebar" onClick={() => setChatOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
       </nav>
     </header>
+    <div className={`app-workspace${chatOpen ? ' chat-open' : ''}`}>
+    <div className="app-main-content">
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
@@ -660,5 +663,13 @@ export default function App() {
       <form method="dialog"><button type="submit">Fechar</button></form>
     </dialog>
     </>}
+    </div>
+    <aside id="chat-sidebar" className="chat-sidebar" aria-label="Chat" aria-hidden={!chatOpen}>
+      <section className="chat-sidebar-panel" aria-labelledby="chat-sidebar-title">
+        <header className="chat-sidebar-header"><h2 id="chat-sidebar-title">Chat</h2><button type="button" aria-label="Fechar chat" title="Fechar chat" tabIndex={chatOpen ? 0 : -1} onClick={() => setChatOpen(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+        <div className="chat-sidebar-body"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg><span>O chat ficará aqui.</span></div>
+      </section>
+    </aside>
+    </div>
   </main>;
 }
