@@ -60,6 +60,8 @@ main { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 header { height: 32.4px; flex: 0 0 32.4px; display: flex; align-items: center; gap: 25px; padding: 0 22px; border-bottom: 1px solid #202a36; }
 main > header { padding-left: 11px; }
 .identity { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; font-size: 12px; color: #8290a1; white-space: nowrap; }
+.identity .identity-home { padding: 0; color: inherit; background: transparent; }
+.identity .identity-home:hover { color: #f1f5f9; background: transparent; }
 .identity strong { color: #e4ebf3; font-size: 13px; letter-spacing: .04em; }
 .identity-separator { height: 14px; border-left: 1px solid #455262; }
 .bitcoin-quote { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }

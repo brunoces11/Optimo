@@ -541,7 +541,7 @@ export default function App() {
 
   return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
     <header>
-      <div className="identity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#7db5ff" strokeWidth="1.5" /><path d="M12 5.5v13M5.5 12h13" stroke="#7db5ff" strokeWidth="1.2" strokeLinecap="round" /><circle cx="12" cy="12" r="2" fill="#e4ebf3" /></svg><strong>OPTIMO</strong><span className="identity-separator" aria-hidden="true" /><BitcoinQuote /></div>
+      <div className="identity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#7db5ff" strokeWidth="1.5" /><path d="M12 5.5v13M5.5 12h13" stroke="#7db5ff" strokeWidth="1.2" strokeLinecap="round" /><circle cx="12" cy="12" r="2" fill="#e4ebf3" /></svg><button type="button" className="identity-home" aria-label="Início — Canvas de análise" title="Início" onClick={() => setBacktestOpen(false)}><strong>OPTIMO</strong></button><span className="identity-separator" aria-hidden="true" /><BitcoinQuote /></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
         {optionCatalogError && <button type="button" className="expiry-error" onClick={() => { setOptionCatalogError(''); setCatalogRetry(value => value + 1); }}>Opções indisponíveis · tentar novamente</button>}
         {expiryDates.map(timestamp => {
