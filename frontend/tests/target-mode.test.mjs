@@ -40,11 +40,17 @@ test('Target Mode intercepta, seleciona, copia e libera os controles', async () 
   let pointed = one;
   document.elementFromPoint = () => pointed;
   const toggle = async () => act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'H', ctrlKey: true, shiftKey: true, bubbles: true })));
+  const escape = async () => {
+    const event = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => window.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
   const pointer = async (target, ctrlKey = false) => {
     pointed = target;
     await act(async () => target.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, ctrlKey, clientX: 30, clientY: 90 })));
   };
 
+  assert.equal(await escape(), false);
   await act(async () => one.click());
   assert.equal(clicks, 1);
   await toggle();
@@ -62,7 +68,7 @@ test('Target Mode intercepta, seleciona, copia e libera os controles', async () 
   assert.equal(document.querySelectorAll('.target-mode-selected-label').length, 2);
   assert.match(copied, /^Targets\[/);
   assert.match(copied, /uid:"two"/);
-  await toggle();
+  assert.equal(await escape(), true);
   assert.equal(document.querySelector('[data-target-mode-root]'), null);
   await act(async () => two.click());
   assert.equal(clicks, 2);
