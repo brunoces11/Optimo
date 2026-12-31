@@ -9,10 +9,12 @@ from dataclasses import dataclass
 import math
 from typing import Any
 
+from deribit_resolutions import BACKTEST_RESOLUTIONS, DERIBIT_RESOLUTIONS, interval_seconds
+
 
 RESOLUTIONS = {
-    '1M': (1, 60), '3M': (3, 180), '5M': (5, 300), '10M': (10, 600),
-    '15M': (15, 900), '30M': (30, 1800), '1H': (60, 3600),
+    key: (DERIBIT_RESOLUTIONS[key][0], interval_seconds(key))
+    for key in BACKTEST_RESOLUTIONS
 }
 
 
@@ -92,11 +94,27 @@ STRATEGIES: dict[str, dict[str, Any]] = {
             _field('max_holding_bars', 'Máximo de candles na posição', 'integer', 96, 1, 10000, 1, 'Saída temporal.'),
         ],
     },
+    'volatility_expansion': {
+        'name': 'Expansão de volatilidade',
+        'description': 'Compra volatilidade quando retorno, amplitude e volume aceleram juntos; encerra quando o conjunto perde força.',
+        'params': [
+            _field('short_window', 'Janela curta (candles)', 'integer', 4, 2, 200, 1, 'Retornos e amplitudes recentes usados para detectar aceleração.'),
+            _field('baseline_window', 'Janela de referência (candles)', 'integer', 48, 8, 1000, 1, 'Histórico anterior usado para comparar a atividade recente.'),
+            _field('expansion_multiple', 'Expansão de volatilidade × base', 'number', 1.5, 1.05, 10, 0.05, 'Mínimo da volatilidade realizada recente sobre a janela de referência.'),
+            _field('range_multiple', 'Expansão de amplitude × base', 'number', 1.25, 1.05, 10, 0.05, 'Mínimo da amplitude média recente sobre a janela de referência.'),
+            _field('volume_multiple', 'Expansão de volume × base', 'number', 1.2, 1.01, 10, 0.05, 'Referência de volume para o fator de participação.'),
+            _field('score_threshold', 'Escore multiplicativo mínimo', 'number', 1.0, 0.1, 2, 0.01, 'Média geométrica das forças relativas aos limiares; valores acima de 1 indicam confirmação conjunta mais forte.'),
+            _field('exit_score_threshold', 'Escore de saída', 'number', 0.35, 0, 0.9, 0.01, 'Encerra a estrutura quando a confirmação conjunta cai abaixo deste nível.'),
+            _field('max_holding_bars', 'Máximo de candles na posição', 'integer', 24, 1, 10000, 1, 'Limite temporal para a posição de volatilidade comprada.'),
+        ],
+    },
 }
 
 
 OPTION_STRUCTURES: dict[str, dict[str, Any]] = {
     'long_put': {'name': 'Put comprada', 'legs': [{'side': 'put', 'position': 1, 'moneyness_pct': 0}]},
+    'long_straddle': {'name': 'Straddle comprado (volatilidade)', 'legs': [{'side': 'put', 'position': 1, 'moneyness_pct': 0}, {'side': 'call', 'position': 1, 'moneyness_pct': 0}]},
+    'long_strangle': {'name': 'Strangle comprado (volatilidade)', 'legs': [{'side': 'put', 'position': 1, 'moneyness_pct': -5}, {'side': 'call', 'position': 1, 'moneyness_pct': 5}]},
     'bear_put_spread': {'name': 'Bear put spread', 'legs': [{'side': 'put', 'position': 1, 'moneyness_pct': 0}, {'side': 'put', 'position': -1, 'moneyness_pct': -5}]},
     'bear_call_spread': {'name': 'Bear call spread', 'legs': [{'side': 'call', 'position': -1, 'moneyness_pct': 2}, {'side': 'call', 'position': 1, 'moneyness_pct': 7}]},
     'put_ratio': {'name': 'Put ratio (risco de cauda)', 'legs': [{'side': 'put', 'position': 1, 'moneyness_pct': 0}, {'side': 'put', 'position': -2, 'moneyness_pct': -5}]},
@@ -201,6 +219,59 @@ class Signal:
     stop_distance: float | None = None
     target_price: float | None = None
     reason: str | None = None
+    factor_score: float | None = None
+    factor_values: tuple[tuple[str, float], ...] = ()
+
+
+def volatility_expansion_factors(candles: list[dict[str, Any]], end: int,
+                                params: dict[str, Any]) -> dict[str, float] | None:
+    """Causal multi-window factors for an expansion-of-volatility signal."""
+    short_window = int(params['short_window'])
+    baseline_window = int(params['baseline_window'])
+    first_return = end - short_window - baseline_window + 1
+    if first_return < 1:
+        return None
+    history = candles[:end + 1]
+    closes = [float(bar['close']) for bar in history]
+    returns = [math.log(closes[index] / closes[index - 1]) for index in range(1, len(closes))]
+    short_returns = returns[-short_window:]
+    baseline_returns = returns[-short_window - baseline_window:-short_window]
+    if len(short_returns) != short_window or len(baseline_returns) != baseline_window:
+        return None
+    short_vol = math.sqrt(sum(value * value for value in short_returns) / short_window)
+    baseline_vol = math.sqrt(sum(value * value for value in baseline_returns) / baseline_window)
+    if baseline_vol <= 0:
+        return None
+
+    def ranges(start: int, stop: int) -> list[float]:
+        result = []
+        for index in range(start, stop):
+            bar = history[index]
+            previous_close = float(history[index - 1]['close'])
+            result.append(max(float(bar['high']) - float(bar['low']),
+                              abs(float(bar['high']) - previous_close),
+                              abs(float(bar['low']) - previous_close)))
+        return result
+
+    short_start = end - short_window + 1
+    baseline_start = short_start - baseline_window
+    short_range = sum(ranges(short_start, end + 1)) / short_window
+    baseline_range = sum(ranges(baseline_start, short_start)) / baseline_window
+    if baseline_range <= 0:
+        return None
+    short_volume = sum(float(bar['volume']) for bar in history[short_start:end + 1]) / short_window
+    baseline_volume = sum(float(bar['volume']) for bar in history[baseline_start:short_start]) / baseline_window
+    volume_ratio = (short_volume + 1e-12) / (baseline_volume + 1e-12)
+    vol_ratio = short_vol / baseline_vol
+    range_ratio = short_range / baseline_range
+    vol_factor = min(3.0, max(0.0, vol_ratio / float(params['expansion_multiple'])))
+    range_factor = min(3.0, max(0.0, range_ratio / float(params['range_multiple'])))
+    volume_factor = min(3.0, max(0.0, volume_ratio / float(params['volume_multiple'])))
+    score = (vol_factor * range_factor * volume_factor) ** (1 / 3)
+    return {'volatility_ratio': vol_ratio, 'range_ratio': range_ratio,
+            'volume_ratio': volume_ratio, 'volatility_factor': vol_factor,
+            'range_factor': range_factor, 'volume_factor': volume_factor,
+            'score': score}
 
 
 def strategy_signal(strategy_id: str, candles: list[dict[str, Any]], index: int,
@@ -213,6 +284,27 @@ def strategy_signal(strategy_id: str, candles: list[dict[str, Any]], index: int,
     closes = [bar['close'] for bar in history]
     current = history[index]
     previous = history[index - 1] if index else None
+    if strategy_id == 'volatility_expansion':
+        factors = volatility_expansion_factors(history, index, p)
+        if factors is None:
+            return Signal(None)
+        score = factors['score']
+        factor_values = tuple(factors.items())
+        if state.get('position_open'):
+            if state.get('bars_held', 0) >= p['max_holding_bars']:
+                return Signal('exit_long_vol', reason='maximum_holding_time',
+                              factor_score=score, factor_values=factor_values)
+            if score <= p['exit_score_threshold']:
+                return Signal('exit_long_vol', reason='volatility_expansion_faded',
+                              factor_score=score, factor_values=factor_values)
+            return Signal(None, factor_score=score, factor_values=factor_values)
+        threshold_count = sum((factors['volatility_ratio'] >= p['expansion_multiple'],
+                               factors['range_ratio'] >= p['range_multiple'],
+                               factors['volume_ratio'] >= p['volume_multiple']))
+        if threshold_count == 3 and score >= p['score_threshold']:
+            return Signal('enter_long_vol', reason='volatility_range_volume_expansion',
+                          factor_score=score, factor_values=factor_values)
+        return Signal(None, factor_score=score, factor_values=factor_values)
     if state.get('position_open') and state.get('bars_held', 0) >= p.get('max_holding_bars', 10**9):
         return Signal('exit_short', reason='maximum_holding_time')
     atr_value = atr(history, index, p.get('atr_period', 14))

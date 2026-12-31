@@ -17,9 +17,9 @@ export type OptionSummary = { instrument_name: string; bid_price: number | null;
 export type OptionCandle = { instrument_name: string; start: number; end: number; status: 'ok' | 'no_data'; high: number | null; low: number | null };
 
 export type BacktestParameter = { key: string; label: string; type: 'integer' | 'number' | 'boolean'; default: number | boolean; min: number; max: number; step: number; help: string };
-export type BacktestStrategy = { id: string; name: string; description: string; params: BacktestParameter[] };
+export type BacktestStrategy = { id: string; name: string; description: string; assets: ('spot' | 'options')[]; params: BacktestParameter[] };
 export type BacktestStructure = { id: string; name: string; legs: { side: 'put' | 'call'; position: number; moneyness_pct: number }[] };
-export type BacktestCatalog = { version: number; resolutions: { id: Resolution | '1M' | '3M' | '5M' | '10M'; label: string; seconds: number }[]; strategies: BacktestStrategy[]; option_structures: BacktestStructure[]; defaults: Record<string, number | string>; execution: Record<string, string> };
+export type BacktestCatalog = { version: number; resolutions: { id: Resolution | '1M' | '3M' | '5M' | '10M'; label: string; seconds: number; offset_seconds: number }[]; strategies: BacktestStrategy[]; option_structures: BacktestStructure[]; defaults: Record<string, number | string>; execution: Record<string, string> };
 export type BacktestMetrics = { total_return_pct?: number | null; initial_equity_quote?: number | null; realized_pnl_return_pct?: number | null; realized_pnl_quote?: number | null; realized_pnl_available?: boolean; max_drawdown_pct?: number | null; closed_trades?: number; open_trades?: number; warnings?: string[]; [key: string]: unknown };
 export type BacktestRun = { id: string; name: string; status: 'queued' | 'checking' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'; progress: number; cursor_ms: number | null; created_ms: number; updated_ms: number; error: string | null; result: BacktestMetrics | null; config?: Record<string, unknown> };
 export type BacktestPoint = { seq: number; time_ms: number; spot: number; equity_quote: number | null; equity_btc: number | null; detail?: Record<string, unknown> };

@@ -7,16 +7,12 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from volume_deribit import DERIBIT_SOURCE
+from deribit_resolutions import DERIBIT_RESOLUTIONS, MAX_BASE_CANDLES
 
 # Resolução Deribit, segundos por candle de origem, quantidade por candle,
 # alinhamento UTC. A sessão diária da Deribit começa às 08:00 UTC.
-CONFIG = {
-    '15M': ('15', 900, 1, 0), '30M': ('30', 1800, 1, 0),
-    '1H': ('60', 3600, 1, 0), '2H': ('120', 7200, 1, 0),
-    '4H': ('60', 3600, 4, 0), '8H': ('60', 3600, 8, 0), '12H': ('60', 3600, 12, 0),
-    '1D': ('1D', 86400, 1, 28800), '1W': ('1D', 86400, 7, 374400),
-}
-MAX_BASE_CANDLES = 1995
+CONFIG = {key: DERIBIT_RESOLUTIONS[key]
+          for key in ('15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W')}
 
 
 def pagina_atual(resolution, limit=2000, before=None, version=None, *, now=None, fetch=urlopen):

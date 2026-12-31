@@ -15,13 +15,14 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from backtest_engine import RESOLUTIONS, validate_candle
+from deribit_resolutions import (DERIBIT_RESOLUTIONS, MAX_BASE_CANDLES,
+                                 floor_interval, interval_offset_seconds, interval_seconds)
 from backtest_store import read_page, save_page
 
 
 ROOT = Path(__file__).resolve().parent
 SPOT_INSTRUMENT = 'BTC_USDC'
 PUBLIC_URL = 'https://www.deribit.com/api/v2/public/'
-PAGE_CANDLES = 2000
 MAX_RETRIES = 3
 REQUEST_TIMEOUT = 20
 _TRANSIENT_ERRORS = {10028, 10040, 10047, 13028}
@@ -76,37 +77,47 @@ def _request(method: str, params: dict[str, Any]) -> Any:
 def _validate_range(resolution: str, start_ms: int, end_ms: int) -> int:
     if resolution not in RESOLUTIONS or type(start_ms) is not int or type(end_ms) is not int or end_ms <= start_ms:
         raise ValueError('Intervalo histórico inválido.')
-    step_ms = RESOLUTIONS[resolution][1] * 1000
-    if start_ms % step_ms or end_ms % step_ms:
+    step_ms = interval_seconds(resolution) * 1000
+    offset_ms = interval_offset_seconds(resolution) * 1000
+    if (start_ms - offset_ms) % step_ms or (end_ms - offset_ms) % step_ms:
         raise ValueError('Intervalo histórico precisa estar alinhado ao timeframe UTC.')
-    latest_closed_end = (time.time_ns() // 1_000_000 // step_ms) * step_ms
+    latest_closed_end = floor_interval(time.time_ns() // 1_000_000, resolution)
     if end_ms > latest_closed_end:
         raise DataUnavailable('Data final inclui candle ainda não fechado; escolha até o último intervalo completo.')
     return step_ms
 
 
 def _chart_page(market: str, instrument: str, resolution: str,
-                start_ms: int, end_ms: int, *, db_path: str | Path | None = None) -> dict[str, Any]:
+                start_ms: int, end_ms: int, *, db_path: str | Path | None = None,
+                use_cache: bool = True, max_cache_bytes: int | None = None) -> dict[str, Any]:
     step_ms = _validate_range(resolution, start_ms, end_ms)
-    if market not in {'spot', 'options'} or (market == 'spot' and instrument != SPOT_INSTRUMENT):
+    if (market not in {'spot', 'perpetual', 'options'}
+            or (market == 'spot' and instrument != SPOT_INSTRUMENT)
+            or (market == 'perpetual' and instrument != 'BTC-PERPETUAL')):
         raise ValueError('Mercado ou instrumento histórico não permitido.')
-    cached = read_page(market=market, instrument=instrument, resolution=resolution,
-                       start_ms=start_ms, end_ms=end_ms, path=db_path)
-    if cached is not None:
-        return cached
-    params = {'instrument_name': instrument, 'resolution': str(RESOLUTIONS[resolution][0]),
+    if use_cache:
+        cached = read_page(market=market, instrument=instrument, resolution=resolution,
+                           start_ms=start_ms, end_ms=end_ms, path=db_path)
+        if cached is not None:
+            return cached
+    api_resolution, source_seconds, group_size, offset_seconds = DERIBIT_RESOLUTIONS[resolution]
+    source_step_ms = source_seconds * 1000
+    offset_ms = offset_seconds * 1000
+    params = {'instrument_name': instrument, 'resolution': api_resolution,
               'start_timestamp': start_ms, 'end_timestamp': end_ms - 1}
     result = _request('get_tradingview_chart_data', params)
     if not isinstance(result, dict):
         raise DataUnavailable(f'Resposta de candles inválida para {instrument}.')
     if result.get('status') == 'no_data':
-        if market == 'spot':
-            raise DataUnavailable(f'Deribit não disponibilizou candles spot BTC_USDC em {start_ms}–{end_ms}.')
+        if market in {'spot', 'perpetual'}:
+            raise DataUnavailable(f'Deribit não disponibilizou candles {market} {instrument} em {start_ms}–{end_ms}.')
         page = {'status': 'unavailable', 'candles': [], 'source': 'Deribit TradingView chart',
                 'version': 'no_data'}
-        save_page(market=market, instrument=instrument, resolution=resolution,
-                  start_ms=start_ms, end_ms=end_ms, source=page['source'], status='unavailable',
-                  version=page['version'], candles=[], path=db_path)
+        if use_cache:
+            save_page(market=market, instrument=instrument, resolution=resolution,
+                      start_ms=start_ms, end_ms=end_ms, source=page['source'], status='unavailable',
+                      version=page['version'], candles=[], path=db_path,
+                      max_cache_bytes=max_cache_bytes)
         return page
     arrays = [result.get(key) for key in ('ticks', 'open', 'high', 'low', 'close')]
     volume = result.get('volume')
@@ -116,11 +127,11 @@ def _chart_page(market: str, instrument: str, resolution: str,
         raise DataUnavailable(f'Arrays OHLC desalinhados para {instrument}.')
     if not isinstance(volume, list) or len(volume) != len(arrays[0]):
         raise DataUnavailable(f'Volume histórico ausente ou desalinhado para {instrument}; execução não comprovada.')
-    candles = []
+    source_candles = []
     seen = set()
     invalid_option_bars = 0
     for tick, open_, high, low, close, quantity in zip(*arrays, volume):
-        if type(tick) is not int or tick % step_ms:
+        if type(tick) is not int or (tick - offset_ms) % source_step_ms:
             raise DataUnavailable(f'Timestamp Deribit desalinhado para {instrument}.')
         if not start_ms <= tick < end_ms:
             continue
@@ -136,34 +147,60 @@ def _chart_page(market: str, instrument: str, resolution: str,
             candle = validate_candle({'time': tick // 1000, 'open': open_, 'high': high,
                                       'low': low, 'close': close, 'volume': quantity})
         except ValueError as exc:
-            if market == 'spot':
+            if market in {'spot', 'perpetual'}:
                 raise DataUnavailable(f'OHLC inválido para {instrument}: {exc}') from exc
             # A barra inválida permanece ausente: não executa nem marca posições,
             # mesmo que a API informe volume. O worker registra a lacuna ao usá-la.
             invalid_option_bars += 1
             continue
-        candles.append(candle)
+        source_candles.append(candle)
+    source_candles.sort(key=lambda bar: bar['time'])
+    if len({bar['time'] for bar in source_candles}) != len(source_candles):
+        raise DataUnavailable(f'Deribit retornou candle duplicado para {instrument}.')
+
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for candle in source_candles:
+        timestamp_ms = candle['time'] * 1000
+        bucket = floor_interval(timestamp_ms, resolution)
+        if start_ms <= bucket < end_ms:
+            grouped.setdefault(bucket, []).append(candle)
+    candles = []
+    for bucket in sorted(grouped):
+        group = grouped[bucket]
+        if market in {'spot', 'perpetual'} and len(group) != group_size:
+            raise DataUnavailable(f'Lacuna na série {market} {instrument}, intervalo {resolution}, início {bucket}.')
+        aggregate = {'time': bucket // 1000, 'open': group[0]['open'],
+                     'high': max(item['high'] for item in group),
+                     'low': min(item['low'] for item in group),
+                     'close': group[-1]['close'],
+                     'volume': sum(item['volume'] for item in group)}
+        candles.append(validate_candle(aggregate))
     candles.sort(key=lambda bar: bar['time'])
-    # A série-base spot deve ser contínua. Opções podem ter períodos sem barras,
-    # que permanecem desconhecidos e jamais geram uma execução inventada.
-    if market == 'spot':
+    # Spot and perpetual are continuous. Option intervals remain sparse when
+    # there are no trades; missing option bars are never synthesized.
+    if market in {'spot', 'perpetual'}:
         expected = (end_ms - start_ms) // step_ms
         if len(candles) != expected or any(candles[i]['time'] - candles[i - 1]['time'] != step_ms // 1000
                                            for i in range(1, len(candles))):
-            raise DataUnavailable(f'Lacuna na série spot BTC_USDC em {start_ms}–{end_ms}; período rejeitado.')
+            raise DataUnavailable(f'Lacuna na série {market} {instrument} em {start_ms}–{end_ms}; período rejeitado.')
     version = str(result.get('status')) + ':' + str(result.get('last') or result.get('instrument_name') or instrument)
     if invalid_option_bars:
         version += f':excluded_invalid_ohlc:{invalid_option_bars}'
-    save_page(market=market, instrument=instrument, resolution=resolution,
-              start_ms=start_ms, end_ms=end_ms, source='Deribit TradingView chart',
-              status='ok', version=version, candles=candles, path=db_path)
+    if use_cache:
+        save_page(market=market, instrument=instrument, resolution=resolution,
+                  start_ms=start_ms, end_ms=end_ms, source='Deribit TradingView chart',
+                  status='ok', version=version, candles=candles, path=db_path,
+                  max_cache_bytes=max_cache_bytes)
     return {'status': 'ok', 'candles': candles, 'source': 'Deribit TradingView chart', 'version': version}
 
 
 def iter_candle_pages(market: str, instrument: str, resolution: str,
-                      start_ms: int, end_ms: int, *, db_path: str | Path | None = None):
+                      start_ms: int, end_ms: int, *, db_path: str | Path | None = None,
+                      use_cache: bool = True, max_cache_bytes: int | None = None):
     step_ms = _validate_range(resolution, start_ms, end_ms)
-    max_span = PAGE_CANDLES * step_ms
+    group_size = DERIBIT_RESOLUTIONS[resolution][2]
+    max_groups = max(1, MAX_BASE_CANDLES // group_size)
+    max_span = max_groups * step_ms
     cursor = start_ms
     while cursor < end_ms:
         page_end = min(end_ms, cursor + max_span)
@@ -171,7 +208,9 @@ def iter_candle_pages(market: str, instrument: str, resolution: str,
         if page_end <= cursor:
             raise ValueError('Página histórica vazia.')
         yield cursor, page_end, _chart_page(market, instrument, resolution,
-                                            cursor, page_end, db_path=db_path)
+                                            cursor, page_end, db_path=db_path,
+                                            use_cache=use_cache,
+                                            max_cache_bytes=max_cache_bytes)
         cursor = page_end
 
 

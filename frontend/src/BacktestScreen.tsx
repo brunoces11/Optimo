@@ -5,9 +5,11 @@ import {
 } from './api';
 
 type Props = { onBack: () => void };
+const HISTORY_WINDOW_DAYS = 183;
 type FormState = {
   name: string;
   asset: 'spot' | 'options';
+  referenceMarket: 'spot' | 'perpetual';
   resolution: string;
   startDate: string;
   endDate: string;
@@ -26,6 +28,7 @@ type FormState = {
   moneynessAdjustmentPct: number;
   feeRatePct: number;
   slippageBps: number;
+  riskBudgetPct: number;
   shortBorrowBpsDaily: number;
   maxMarkAgeMinutes: number;
 };
@@ -40,13 +43,13 @@ const yesterdayUtc = () => {
 const initialForm = (): FormState => {
   const end = yesterdayUtc();
   const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 29);
+  start.setUTCDate(start.getUTCDate() - (HISTORY_WINDOW_DAYS - 1));
   return {
-    name: '', asset: 'spot', resolution: '15M', startDate: dateInputValue(start), endDate: dateInputValue(end),
+    name: '', asset: 'spot', referenceMarket: 'spot', resolution: '15M', startDate: dateInputValue(start), endDate: dateInputValue(end),
     strategyId: 'support_breakout', params: {}, spotModel: 'inventory', initialQuote: 10000,
     initialBtc: 1, positionSizePct: 10, optionStructure: 'long_put', settlementCurrency: 'BTC',
     contracts: 1, targetDteDays: 30, minDteDays: 7, maxDteDays: 90,
-    moneynessAdjustmentPct: 0, feeRatePct: 0, slippageBps: 0,
+    moneynessAdjustmentPct: 0, feeRatePct: 0, slippageBps: 0, riskBudgetPct: 5,
     shortBorrowBpsDaily: 0, maxMarkAgeMinutes: 60,
   };
 };
@@ -61,6 +64,11 @@ const percent = (value: unknown) => typeof value === 'number' && Number.isFinite
   ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
 const money = (value: unknown, currency = 'USDC') => typeof value === 'number' && Number.isFinite(value)
   ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(value)} ${currency}` : '—';
+const metricCount = (counts: unknown, key: string) => {
+  if (typeof counts !== 'object' || counts === null || Array.isArray(counts)) return '—';
+  const value = (counts as Record<string, unknown>)[key];
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : '—';
+};
 
 type BacktestPreset = {
   id: string;
@@ -78,6 +86,8 @@ const backtestPresets: BacktestPreset[] = [
   { id: 'spot-bearish-momentum', name: 'Momentum baixista', asset: 'spot', strategyId: 'bearish_momentum' },
   { id: 'spot-consolidation-breakdown', name: 'Rompimento de consolidação', asset: 'spot', strategyId: 'consolidation_breakdown' },
   { id: 'option-long-put', name: 'Compra de put', asset: 'options', optionStructure: 'long_put' },
+  { id: 'option-volatility-straddle', name: 'Expansão de volatilidade · straddle', asset: 'options', strategyId: 'volatility_expansion', optionStructure: 'long_straddle' },
+  { id: 'option-volatility-strangle', name: 'Expansão de volatilidade · strangle', asset: 'options', strategyId: 'volatility_expansion', optionStructure: 'long_strangle' },
   { id: 'option-bear-put-spread', name: 'Bear put spread (put debit spread)', asset: 'options', optionStructure: 'bear_put_spread' },
   { id: 'option-bear-call-spread', name: 'Bear call spread (call credit spread)', asset: 'options', optionStructure: 'bear_call_spread' },
   { id: 'option-put-ratio', name: 'Put ratio spread', asset: 'options', optionStructure: 'put_ratio' },
@@ -258,6 +268,7 @@ export default function BacktestScreen({ onBack }: Props) {
       ...base,
       name: `${preset.name} · ${preset.asset === 'spot' ? 'BTC spot' : 'Opções'}`,
       asset: preset.asset,
+      referenceMarket: preset.asset === 'options' ? 'perpetual' : 'spot',
       strategyId,
       params: Object.fromEntries((selectedStrategy?.params ?? []).map(field => [field.key, field.default])),
       optionStructure: preset.optionStructure ?? base.optionStructure,
@@ -295,6 +306,7 @@ export default function BacktestScreen({ onBack }: Props) {
       ...base,
       name: `${run.name} · reexecução`.slice(0, 120),
       asset,
+      referenceMarket: config.reference_market === 'perpetual' ? 'perpetual' : 'spot',
       resolution: typeof config.resolution === 'string' ? config.resolution : base.resolution,
       startDate: dateValue('start_ms', 0, base.startDate),
       endDate: dateValue('end_ms', 86_400_000, base.endDate),
@@ -313,6 +325,7 @@ export default function BacktestScreen({ onBack }: Props) {
       moneynessAdjustmentPct: numberValue('moneyness_adjustment_pct', base.moneynessAdjustmentPct),
       feeRatePct: numberValue('fee_rate_pct', base.feeRatePct),
       slippageBps: numberValue('slippage_bps', base.slippageBps),
+      riskBudgetPct: numberValue('risk_budget_pct', base.riskBudgetPct),
       shortBorrowBpsDaily: numberValue('short_borrow_bps_daily', base.shortBorrowBpsDaily),
       maxMarkAgeMinutes: numberValue('max_mark_age_minutes', base.maxMarkAgeMinutes),
     });
@@ -327,14 +340,27 @@ export default function BacktestScreen({ onBack }: Props) {
   const changeStrategy = (id: string) => {
     const next = catalog?.strategies.find(item => item.id === id);
     setForm(current => ({ ...current, strategyId: id,
-      params: next ? Object.fromEntries(next.params.map(field => [field.key, field.default])) : {} }));
+      params: next ? Object.fromEntries(next.params.map(field => [field.key, field.default])) : {},
+      optionStructure: id === 'volatility_expansion' ? 'long_straddle' : current.optionStructure,
+      referenceMarket: id === 'volatility_expansion' ? 'perpetual' : current.referenceMarket }));
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!catalog || !strategy) return;
-    const startMs = Date.parse(`${form.startDate}T00:00:00.000Z`);
-    const endMs = Date.parse(`${form.endDate}T00:00:00.000Z`) + 86_400_000;
+    const startDateMs = Date.parse(`${form.startDate}T00:00:00.000Z`);
+    const endDateMs = Date.parse(`${form.endDate}T00:00:00.000Z`) + 86_400_000;
+    if (!Number.isFinite(startDateMs) || !Number.isFinite(endDateMs) ||
+        endDateMs - startDateMs > HISTORY_WINDOW_DAYS * 86_400_000) {
+      setError(`O período selecionado pode ter no máximo ${HISTORY_WINDOW_DAYS} dias (seis meses).`);
+      return;
+    }
+    const interval = catalog.resolutions.find(item => item.id === form.resolution);
+    const stepMs = (interval?.seconds ?? 900) * 1000;
+    const offsetMs = (interval?.offset_seconds ?? 0) * 1000;
+    const alignUp = (value: number) => Math.ceil((value - offsetMs) / stepMs) * stepMs + offsetMs;
+    const startMs = alignUp(startDateMs);
+    const endMs = alignUp(endDateMs);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
       setError('Escolha um período válido, com início antes do fim.');
       return;
@@ -345,12 +371,14 @@ export default function BacktestScreen({ onBack }: Props) {
       const config = {
         version: catalog.version, asset: form.asset, resolution: form.resolution,
         start_ms: startMs, end_ms: endMs, strategy_id: form.strategyId, params: form.params,
+        reference_market: form.asset === 'options' ? form.referenceMarket : 'spot',
         spot_model: form.spotModel, initial_quote: form.initialQuote, initial_btc: form.initialBtc,
         position_size_pct: form.positionSizePct, option_structure: form.optionStructure,
         settlement_currency: form.settlementCurrency, contracts: form.contracts,
         target_dte_days: form.targetDteDays, min_dte_days: form.minDteDays,
         max_dte_days: form.maxDteDays, moneyness_adjustment_pct: form.moneynessAdjustmentPct,
         fee_rate_pct: form.feeRatePct, slippage_bps: form.slippageBps,
+        risk_budget_pct: form.riskBudgetPct,
         short_borrow_bps_daily: form.shortBorrowBpsDaily,
         max_mark_age_minutes: form.maxMarkAgeMinutes,
       };
@@ -450,6 +478,10 @@ export default function BacktestScreen({ onBack }: Props) {
             <div><dt>Operações fechadas</dt><dd>{String(activeRun.result.closed_trades ?? 0)}</dd></div>
             <div><dt>P&amp;L realizado</dt><dd>{money(activeRun.result.realized_pnl_quote)}</dd></div>
             <div><dt>P&amp;L realizado (%)</dt><dd>{percent(activeRun.result.realized_pnl_return_pct)}</dd></div>
+            {activeRun.config?.strategy_id === 'volatility_expansion' && <>
+              <div><dt>Escore multiplicativo médio</dt><dd>{typeof activeRun.result.mean_entry_factor_score === 'number' ? activeRun.result.mean_entry_factor_score.toFixed(2) : '—'}</dd></div>
+              <div><dt>Entradas vetadas pelo orçamento</dt><dd>{metricCount(activeRun.result.counts, 'rejected_risk_budget')}</dd></div>
+            </>}
           </dl>}
           {activeRun.result && Array.isArray(activeRun.result.warnings) && activeRun.result.warnings.length > 0 && <p className="backtest-result-note">Há lacunas de dados ou margem estimada; retorno e drawdown podem ficar indisponíveis. O gráfico mostra interrupções quando faltam marcações.</p>}
           <div className="backtest-run-controls">
@@ -489,9 +521,9 @@ export default function BacktestScreen({ onBack }: Props) {
           <div className="backtest-form-grid">
             <label className="backtest-field"><span>Nome do teste</span><input type="text" maxLength={120} value={form.name} placeholder="Ex.: Rompimento 15m · spot" onChange={event => setField('name', event.target.value)} /></label>
             <label className="backtest-field"><span>Timeframe do sinal</span><select value={form.resolution} onChange={event => setField('resolution', event.target.value)}>{catalog.resolutions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select><small>O padrão é 15 minutos; o timeframe pode ser ajustado.</small></label>
-            {selectedPreset.asset === 'options' && <label className="backtest-field"><span>Sinal baixista do Bitcoin</span><select value={form.strategyId} onChange={event => changeStrategy(event.target.value)}>{catalog.strategies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>Define quando a estrutura de opções abre; começa em Rompimento de suporte.</small></label>}
+            {selectedPreset.asset === 'options' && <label className="backtest-field"><span>Estratégia de entrada</span><select value={form.strategyId} onChange={event => changeStrategy(event.target.value)}>{catalog.strategies.filter(item => item.assets.includes('options')).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>Os presets iniciam com BTC-PERPETUAL; a referência pode ser alterada na seção de opções.</small></label>}
             <label className="backtest-field"><span>Data inicial (UTC)</span><input type="date" value={form.startDate} max={form.endDate || startMax} onChange={event => setField('startDate', event.target.value)} required /></label>
-            <label className="backtest-field"><span>Data final (UTC, inclusiva)</span><input type="date" value={form.endDate} min={form.startDate} max={startMax} onChange={event => setField('endDate', event.target.value)} required /><small>A última data padrão é ontem para evitar candle ainda aberto.</small></label>
+            <label className="backtest-field"><span>Data final (UTC, inclusiva)</span><input type="date" value={form.endDate} min={form.startDate} max={startMax} onChange={event => setField('endDate', event.target.value)} required /><small>O histórico comporta até seis meses; a data padrão termina ontem para evitar candle aberto.</small></label>
           </div>
           {strategy && <section className="backtest-param-section"><h3>{selectedPreset.asset === 'options' ? 'Parâmetros do sinal de entrada' : 'Parâmetros da estratégia'}</h3><p>{strategy.description}</p><div className="backtest-form-grid">{strategy.params.map(field => <ParameterField key={field.key} field={field} value={form.params[field.key] ?? field.default} onChange={value => setForm(current => ({ ...current, params: { ...current.params, [field.key]: value } }))} />)}</div></section>}
           <section className="backtest-param-section"><h3>{form.asset === 'spot' ? 'Capital e execução spot' : 'Estrutura e execução de opções'}</h3>
@@ -504,9 +536,11 @@ export default function BacktestScreen({ onBack }: Props) {
               <label className="backtest-field"><span>Taxa por operação (%)</span><input type="number" min="0" max="10" step="0.001" value={form.feeRatePct} onChange={event => setField('feeRatePct', Number(event.target.value))} required /><small>Informe a taxa da sua conta; padrão 0 não inclui comissão.</small></label>
               <label className="backtest-field"><span>Slippage (bps)</span><input type="number" min="0" max="1000" step="0.1" value={form.slippageBps} onChange={event => setField('slippageBps', Number(event.target.value))} required /></label>
             </div> : <div className="backtest-form-grid">
-              <div className="backtest-preset-value"><span>Estrutura do preset</span><strong>{catalog.option_structures.find(item => item.id === form.optionStructure)?.name ?? selectedPreset.name}</strong><small>As pernas são escolhidas no histórico por moneyness relativo ao sinal e mesmo vencimento.</small></div>
+              <div className="backtest-preset-value"><span>Estrutura do preset</span><strong>{catalog.option_structures.find(item => item.id === form.optionStructure)?.name ?? selectedPreset.name}</strong><small>As pernas são escolhidas no histórico por moneyness relativo ao sinal e mesmo vencimento. A referência selecionada fornece o preço do ativo para selecionar os strikes.</small></div>
+              <label className="backtest-field"><span>Referência do sinal e dos strikes</span><select value={form.referenceMarket} onChange={event => setField('referenceMarket', event.target.value as FormState['referenceMarket'])} disabled={form.strategyId === 'volatility_expansion'}><option value="perpetual">BTC-PERPETUAL</option><option value="spot">BTC_USDC spot</option></select><small>Expansão de volatilidade exige BTC-PERPETUAL. A série BTC_USDC permanece usada para saldo e conversão.</small></label>
               <label className="backtest-field"><span>Moeda de liquidação</span><select value={form.settlementCurrency} onChange={event => setField('settlementCurrency', event.target.value as FormState['settlementCurrency'])}><option value="BTC">BTC inversa</option><option value="USDC">USDC linear</option></select></label>
               <label className="backtest-field"><span>Contratos-base por perna</span><input type="number" min="1" max="100000" step="1" value={form.contracts} onChange={event => setField('contracts', Number(event.target.value))} required /></label>
+              {form.strategyId === 'volatility_expansion' && <label className="backtest-field"><span>Orçamento máximo de débito por operação (%)</span><input type="number" min="0.1" max="100" step="0.1" value={form.riskBudgetPct} onChange={event => setField('riskBudgetPct', Number(event.target.value))} required /><small>Reduz contratos quando necessário e rejeita a entrada se um contrato exceder o limite ou o saldo de liquidação.</small></label>}
               <label className="backtest-field"><span>Vencimento-alvo (dias)</span><input type="number" min="1" max="365" step="1" value={form.targetDteDays} onChange={event => setField('targetDteDays', Number(event.target.value))} required /></label>
               <label className="backtest-field"><span>DTE mínimo</span><input type="number" min="1" max="365" step="1" value={form.minDteDays} onChange={event => setField('minDteDays', Number(event.target.value))} required /></label>
               <label className="backtest-field"><span>DTE máximo</span><input type="number" min="1" max="730" step="1" value={form.maxDteDays} onChange={event => setField('maxDteDays', Number(event.target.value))} required /></label>

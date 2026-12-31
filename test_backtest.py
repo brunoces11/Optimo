@@ -9,10 +9,12 @@ from unittest.mock import patch
 
 import backtest_store
 import backtest_data
-from backtest_engine import OPTION_STRUCTURES, atr, rsi, strategy_signal, validate_candle
+from backtest_engine import (OPTION_STRUCTURES, RESOLUTIONS, atr, rsi, strategy_signal,
+                             validate_candle, volatility_expansion_factors)
 from backtest_runner import (BacktestWorker, _close_options, _margin_rate, _metrics,
                              _new_checkpoint, _open_options, _process_page, _select_option_legs)
 from backtest_service import catalog, normalize_config
+from deribit_resolutions import floor_interval
 
 
 class BacktestEngineTests(unittest.TestCase):
@@ -136,10 +138,70 @@ class BacktestEngineTests(unittest.TestCase):
         self.assertAlmostEqual(float(_margin_rate('put', 100000, 100000, 0.1, 'BTC')), 0.25)
         self.assertAlmostEqual(float(_margin_rate('call', 100000, 100000, 1000, 'USDC')), 16000)
 
-    def test_catalog_exposes_all_six_signals_and_structures(self):
+    def test_catalog_exposes_signals_structures_and_compact_history_intervals(self):
         result = catalog()
-        self.assertEqual(len(result['strategies']), 6)
-        self.assertEqual(len(result['option_structures']), 6)
+        self.assertEqual(len(result['strategies']), 7)
+        self.assertEqual(len(result['option_structures']), 8)
+        self.assertIn('volatility_expansion', {item['id'] for item in result['strategies']})
+        self.assertEqual([item['id'] for item in result['resolutions']],
+                         ['15M', '30M', '1H', '2H', '4H'])
+
+    def test_backtest_window_is_limited_to_six_months(self):
+        start = floor_interval(1_700_000_000_000, '15M')
+        with self.assertRaisesRegex(ValueError, 'seis meses'):
+            normalize_config({'asset': 'spot', 'resolution': '15M',
+                'start_ms': start, 'end_ms': start + 184 * 86_400_000,
+                'strategy_id': 'support_breakout', 'params': {'window': 3}})
+
+    def test_volatility_expansion_multiplies_vol_range_and_volume_factors(self):
+        bars = []
+        close = 100.0
+        jumps = (1.03, 0.96, 1.04, 0.95)
+        for index in range(53):
+            if index < 49:
+                close *= 1.0005 if index % 2 else 0.9995
+                volume = 1.0
+                width = 0.001
+            else:
+                close *= jumps[index - 49]
+                volume = 5.0
+                width = 0.01
+            bars.append({'time': 1_700_000_000 + index * 900, 'open': close,
+                         'high': close * (1 + width), 'low': close * (1 - width),
+                         'close': close, 'volume': volume})
+        factors = volatility_expansion_factors(bars, 52, {
+            'short_window': 4, 'baseline_window': 48, 'expansion_multiple': 1.5,
+            'range_multiple': 1.25, 'volume_multiple': 1.2,
+            'score_threshold': 0.65, 'exit_score_threshold': 0.35,
+            'max_holding_bars': 24,
+        })
+        signal = strategy_signal('volatility_expansion', bars, 52, {}, {})
+        self.assertIsNotNone(factors)
+        self.assertGreater(factors['volatility_ratio'], 1.5)
+        self.assertGreater(factors['range_ratio'], 1.25)
+        self.assertGreater(factors['volume_ratio'], 1.2)
+        self.assertEqual(signal.action, 'enter_long_vol')
+        self.assertGreaterEqual(signal.factor_score, 1.0)
+        self.assertGreater(factors['volatility_factor'], 1.0)
+        self.assertGreater(factors['range_factor'], 1.0)
+        self.assertGreater(factors['volume_factor'], 1.0)
+
+    def test_volatility_expansion_does_not_enter_without_volume_confirmation(self):
+        bars = []
+        close = 100.0
+        jumps = (1.03, 0.96, 1.04, 0.95)
+        for index in range(53):
+            if index < 49:
+                close *= 1.0005 if index % 2 else 0.9995
+                width = 0.001
+            else:
+                close *= jumps[index - 49]
+                width = 0.01
+            bars.append({'time': 1_700_000_000 + index * 900, 'open': close,
+                         'high': close * (1 + width), 'low': close * (1 - width),
+                         'close': close, 'volume': 1.0})
+        signal = strategy_signal('volatility_expansion', bars, 52, {}, {})
+        self.assertIsNone(signal.action)
 
 
 class BacktestStoreTests(unittest.TestCase):
@@ -195,6 +257,81 @@ class BacktestStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'divergente'):
             backtest_store.save_page(**changed, path=self.path)
 
+    def test_explicit_cache_limit_never_evicts_earlier_pages(self):
+        first = {'market': 'spot', 'instrument': 'BTC_USDC', 'resolution': '15M',
+                 'start_ms': 0, 'end_ms': 900_000, 'source': 'test', 'status': 'ok',
+                 'version': 'v1', 'candles': [{'time': 0, 'open': 1, 'high': 1,
+                                               'low': 1, 'close': 1, 'volume': 1}]}
+        backtest_store.save_page(**first, path=self.path, max_cache_bytes=0)
+        second = {**first, 'start_ms': 900_000, 'end_ms': 1_800_000,
+                  'candles': [{'time': 900, 'open': 2, 'high': 2,
+                               'low': 2, 'close': 2, 'volume': 1}]}
+        with self.assertRaisesRegex(ValueError, 'Limite explícito'):
+            backtest_store.save_page(**second, path=self.path, max_cache_bytes=1)
+        with backtest_store.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM backtest_data_pages').fetchone()[0], 1)
+
+    def test_page_payloads_are_losslessly_compressed(self):
+        page = {'market': 'options', 'instrument': 'BTC-29DEC26-90000-C', 'resolution': '15M',
+                'start_ms': 0, 'end_ms': 900_000 * 256, 'source': 'test', 'status': 'ok',
+                'version': 'v1', 'candles': [
+                    {'time': index * 900, 'open': 0.04, 'high': 0.04, 'low': 0.04,
+                     'close': 0.04, 'volume': 0} for index in range(256)]}
+        backtest_store.save_page(**page, path=self.path, max_cache_bytes=0)
+        with backtest_store.connect(self.path) as db:
+            stored = db.execute('SELECT payload_json FROM backtest_data_pages').fetchone()[0]
+        self.assertTrue(stored.startswith('zlib1:'))
+        self.assertLess(len(stored), len(backtest_store._canonical(
+            {'status': page['status'], 'candles': page['candles']})))
+        loaded = backtest_store.read_page(market='options', instrument=page['instrument'],
+            resolution='15M', start_ms=0, end_ms=page['end_ms'], path=self.path)
+        self.assertEqual(loaded['candles'], page['candles'])
+
+    def test_legacy_json_pages_compress_without_losing_data(self):
+        page = {'market': 'options', 'instrument': 'BTC-29DEC26-90000-C', 'resolution': '15M',
+                'start_ms': 0, 'end_ms': 900_000, 'source': 'test', 'status': 'ok',
+                'version': 'v1', 'candles': [{'time': 0, 'open': 1, 'high': 1,
+                    'low': 1, 'close': 1, 'volume': 0}]}
+        backtest_store.save_page(**page, path=self.path, max_cache_bytes=0)
+        canonical = backtest_store._canonical({'status': page['status'], 'candles': page['candles']})
+        with backtest_store.connect(self.path) as db:
+            db.execute('UPDATE backtest_data_pages SET payload_json=?', (canonical,))
+        migrated = backtest_store.compress_cached_pages(path=self.path, batch_size=1)
+        self.assertEqual(migrated['pages_compressed'], 1)
+        loaded = backtest_store.read_page(market='options', instrument=page['instrument'],
+            resolution='15M', start_ms=0, end_ms=page['end_ms'], path=self.path)
+        self.assertEqual(loaded['candles'], page['candles'])
+
+    def test_cache_reads_assemble_covering_and_adjacent_pages_without_refetch(self):
+        first = {'market': 'options', 'instrument': 'BTC-29DEC26-90000-C', 'resolution': '15M',
+                 'start_ms': 0, 'end_ms': 1_800_000, 'source': 'test', 'status': 'ok',
+                 'version': 'v1', 'candles': [
+                     {'time': 0, 'open': 1, 'high': 1, 'low': 1, 'close': 1, 'volume': 1},
+                     {'time': 900, 'open': 2, 'high': 2, 'low': 2, 'close': 2, 'volume': 2}]}
+        backtest_store.save_page(**first, path=self.path, max_cache_bytes=0)
+        covered = backtest_store.read_page(market='options', instrument=first['instrument'],
+            resolution='15M', start_ms=900_000, end_ms=1_800_000, path=self.path)
+        self.assertEqual(covered['candles'], [first['candles'][1]])
+
+        left = {**first, 'instrument': 'BTC-29DEC26-90000-P', 'end_ms': 900_000,
+                'candles': [first['candles'][0]]}
+        right = {**left, 'start_ms': 900_000, 'end_ms': 1_800_000,
+                 'candles': [first['candles'][1]]}
+        backtest_store.save_page(**left, path=self.path, max_cache_bytes=0)
+        backtest_store.save_page(**right, path=self.path, max_cache_bytes=0)
+        assembled = backtest_store.read_page(market='options', instrument=left['instrument'],
+            resolution='15M', start_ms=0, end_ms=1_800_000, path=self.path)
+        self.assertEqual(assembled['candles'], first['candles'])
+
+    def test_cache_read_with_a_page_gap_misses_instead_of_returning_partial_history(self):
+        page = {'market': 'options', 'instrument': 'BTC-29DEC26-90000-C', 'resolution': '15M',
+                'start_ms': 0, 'end_ms': 900_000, 'source': 'test', 'status': 'ok',
+                'version': 'v1', 'candles': [{'time': 0, 'open': 1, 'high': 1,
+                                               'low': 1, 'close': 1, 'volume': 1}]}
+        backtest_store.save_page(**page, path=self.path, max_cache_bytes=0)
+        self.assertIsNone(backtest_store.read_page(market='options', instrument=page['instrument'],
+            resolution='15M', start_ms=0, end_ms=1_800_000, path=self.path))
+
     def test_failed_run_can_resume_without_stale_error_result(self):
         run = backtest_store.create_run('retry', {'x': 1}, path=self.path)
         with backtest_store.connect(self.path) as db:
@@ -206,6 +343,48 @@ class BacktestStoreTests(unittest.TestCase):
 
 
 class BacktestDataCatalogTests(unittest.TestCase):
+    def test_requested_timeframes_validate_with_deribit_session_anchors(self):
+        from deribit_resolutions import DERIBIT_RESOLUTIONS, interval_seconds
+        for resolution in ('15M', '30M', '1H', '2H', '4H'):
+            with self.subTest(resolution=resolution):
+                start = floor_interval(1_700_000_000_000, resolution)
+                step = interval_seconds(resolution) * 1000
+                config = normalize_config({'asset': 'spot', 'resolution': resolution,
+                    'start_ms': start, 'end_ms': start + 3 * step,
+                    'strategy_id': 'support_breakout', 'params': {'window': 3}})
+                self.assertEqual(config['resolution'], resolution)
+                self.assertEqual((start - DERIBIT_RESOLUTIONS[resolution][3] * 1000) % step, 0)
+
+    def test_perpetual_four_hour_candles_aggregate_hourly_source(self):
+        start = floor_interval(1_700_000_000_000, '4H')
+        ticks = [start + index * 3_600_000 for index in range(4)]
+        response = {'status': 'ok', 'ticks': ticks,
+                    'open': [100, 101, 102, 103], 'high': [102, 104, 105, 106],
+                    'low': [99, 100, 101, 102], 'close': [101, 102, 103, 104],
+                    'volume': [1, 2, 3, 4]}
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            path = Path(directory) / 'history.sqlite3'
+            backtest_store.initialize(path)
+            with patch('backtest_data._request', return_value=response) as request:
+                page = backtest_data._chart_page('perpetual', 'BTC-PERPETUAL', '4H',
+                    start, start + 4 * 3_600_000, db_path=path)
+            request.assert_called_once()
+        self.assertEqual(request.call_args.args[1]['resolution'], '60')
+        self.assertEqual(len(page['candles']), 1)
+        self.assertEqual(page['candles'][0], {'time': start // 1000, 'open': 100.0,
+            'high': 106.0, 'low': 99.0, 'close': 104.0, 'volume': 10.0})
+
+    def test_daily_and_weekly_anchor_math_remains_available_outside_backtest_catalog(self):
+        from deribit_resolutions import DERIBIT_RESOLUTIONS
+        self.assertEqual(DERIBIT_RESOLUTIONS['1D'][3], 8 * 3600)
+        self.assertEqual(DERIBIT_RESOLUTIONS['1W'][3] % 86_400, 8 * 3600)
+        for resolution in ('1D', '1W'):
+            start = floor_interval(1_700_000_000_000, resolution)
+            self.assertEqual(floor_interval(start, resolution), start)
+            with self.assertRaisesRegex(ValueError, 'Timeframe'):
+                normalize_config({'asset': 'spot', 'resolution': resolution,
+                    'start_ms': start, 'end_ms': start + 2 * RESOLUTIONS[resolution][1] * 1000,
+                    'strategy_id': 'support_breakout', 'params': {'window': 3}})
     def test_local_catalog_parses_expiry_and_settlement_currency(self):
         content = (
             'instrument_name,kind,data_publicacao_utc,data_vencimento_utc,vida_contrato_dias,dias_restantes,periodo_liquidacao,strike,option_type,ativo\n'
@@ -270,6 +449,78 @@ class BacktestOptionsExecutionTests(unittest.TestCase):
             'initial_btc': 1, 'initial_quote': 0, 'contracts': 1,
             'target_dte_days': 30, 'min_dte_days': 7, 'max_dte_days': 90,
         })
+
+    def test_long_volatility_scales_contracts_to_debit_budget(self):
+        config = normalize_config({
+            'asset': 'options', 'resolution': '15M', 'start_ms': self.base * 1000,
+            'end_ms': (self.base + 6300) * 1000, 'strategy_id': 'volatility_expansion',
+            'option_structure': 'long_straddle', 'settlement_currency': 'BTC',
+            'initial_btc': 10, 'initial_quote': 0, 'contracts': 10, 'risk_budget_pct': 5,
+        })
+        legs = [
+            {'instrument_name': 'BTC-29DEC23-10-P', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'put', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+            {'instrument_name': 'BTC-29DEC23-10-C', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'call', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+        ]
+        state, trades = _new_checkpoint(config), []
+        opened = _open_options(state, config, {'time': self.base, 'open': 100}, legs,
+                               [{'open': 0.2}, {'open': 0.2}], Decimal(100), {}, trades)
+        self.assertTrue(opened)
+        self.assertEqual(trades[0]['contracts_requested'], 10)
+        self.assertEqual(trades[0]['contracts_filled'], 1)
+        self.assertEqual([leg['signed_contracts'] for leg in trades[0]['legs']], [1, 1])
+        self.assertEqual(Decimal(trades[0]['debit_at_entry_quote']), Decimal(40))
+        self.assertLessEqual(Decimal(trades[0]['debit_at_entry_quote']),
+                             Decimal(trades[0]['risk_budget_quote']))
+        self.assertGreaterEqual(Decimal(state['cash_btc']), Decimal(0))
+
+    def test_long_volatility_rejects_when_one_contract_exceeds_budget(self):
+        config = normalize_config({
+            'asset': 'options', 'resolution': '15M', 'start_ms': self.base * 1000,
+            'end_ms': (self.base + 6300) * 1000, 'strategy_id': 'volatility_expansion',
+            'option_structure': 'long_straddle', 'settlement_currency': 'BTC',
+            'initial_btc': 10, 'initial_quote': 0, 'contracts': 10, 'risk_budget_pct': 5,
+        })
+        legs = [
+            {'instrument_name': 'BTC-29DEC23-10-P', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'put', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+            {'instrument_name': 'BTC-29DEC23-10-C', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'call', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+        ]
+        state, trades = _new_checkpoint(config), []
+        self.assertFalse(_open_options(state, config, {'time': self.base, 'open': 100}, legs,
+                                       [{'open': 1}, {'open': 1}], Decimal(100), {}, trades))
+        self.assertEqual(state['counts']['rejected_risk_budget'], 1)
+        self.assertEqual(state['counts']['fills'], 0)
+        self.assertEqual(Decimal(state['cash_btc']), Decimal(10))
+
+    def test_long_volatility_never_spends_more_than_settlement_currency_balance(self):
+        config = normalize_config({
+            'asset': 'options', 'resolution': '15M', 'start_ms': self.base * 1000,
+            'end_ms': (self.base + 6300) * 1000, 'strategy_id': 'volatility_expansion',
+            'option_structure': 'long_straddle', 'settlement_currency': 'BTC',
+            'initial_btc': 0, 'initial_quote': 1000, 'contracts': 10, 'risk_budget_pct': 100,
+        })
+        legs = [
+            {'instrument_name': 'BTC-29DEC23-10-P', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'put', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+            {'instrument_name': 'BTC-29DEC23-10-C', 'expiration_ms': 1_800_000_000_000,
+             'strike': 10, 'option_type': 'call', 'settlement_currency': 'BTC',
+             'contract_size': 1, 'signed_contracts': 10},
+        ]
+        state, trades = _new_checkpoint(config), []
+        opened = _open_options(state, config, {'time': self.base, 'open': 100}, legs,
+                               [{'open': 0.2}, {'open': 0.2}], Decimal(100), {}, trades)
+        self.assertFalse(opened)
+        self.assertEqual(state['counts']['rejected_risk_budget'], 1)
+        self.assertEqual(Decimal(state['cash_btc']), Decimal(0))
+        self.assertEqual(state['cash_quote'], '1000.0')
 
     def test_multileg_entry_is_atomic_when_one_leg_has_zero_volume(self):
         config = self._options_config()

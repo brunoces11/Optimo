@@ -14,6 +14,7 @@ from typing import Any, Iterator
 import backtest_data as data
 import backtest_store as store
 from backtest_engine import OPTION_STRUCTURES, RESOLUTIONS, strategy_signal
+from deribit_resolutions import ceil_interval, floor_interval
 
 
 def _d(value: Any) -> Decimal:
@@ -51,7 +52,8 @@ def _new_checkpoint(config: dict[str, Any]) -> dict[str, Any]:
             'counts': {'signals': 0, 'fills': 0, 'unfilled_zero_volume': 0,
                        'unfilled_option_data': 0, 'unfilled_end_of_test': 0,
                        'rejected_inventory': 0, 'rejected_margin': 0,
-                       'rejected_contract': 0, 'missing_option_mark': 0,
+                       'rejected_contract': 0, 'rejected_risk_budget': 0,
+                       'missing_option_mark': 0,
                        'margin_shortfall_observations': 0}}
 
 
@@ -124,11 +126,13 @@ def _equity(state: dict[str, Any], spot: Decimal, config: dict[str, Any],
         if position['settlement_currency'] == 'BTC':
             option_value = native * spot
             equity_native = cash_btc + native
-            risk_status = 'estimated_margin'
+            risk_status = ('budgeted_long_debit' if config['strategy_id'] == 'volatility_expansion'
+                           else 'estimated_margin')
         else:
             option_value = native
             equity_native = cash_quote + native
-            risk_status = 'estimated_margin'
+            risk_status = ('budgeted_long_debit' if config['strategy_id'] == 'volatility_expansion'
+                           else 'estimated_margin')
         if equity_native < margin:
             risk_status = 'estimated_margin_shortfall'
             state['counts']['margin_shortfall_observations'] += 1
@@ -208,12 +212,8 @@ def _ensure_option_month(name: str, current_ms: int, expiry_ms: int, config: dic
                          cache: dict[tuple[str, int, int], tuple[dict[int, dict[str, Any]], bool]],
                          db_path: str | None = None) -> tuple[dict[int, dict[str, Any]], bool]:
     month_start, month_end = _month_bounds(current_ms)
-    step_ms = RESOLUTIONS[config['resolution']][1] * 1000
-    start = max(month_start, config['start_ms'])
-    end = min(month_end, config['end_ms'], expiry_ms)
-    end = (end // step_ms) * step_ms
-    start = ((start + step_ms - 1) // step_ms) * step_ms
-    end = (end // step_ms) * step_ms
+    start = max(ceil_interval(month_start, config['resolution']), config['start_ms'])
+    end = ceil_interval(min(month_end, config['end_ms'], expiry_ms), config['resolution'])
     key = (name, start, end)
     if key in cache:
         return cache[key]
@@ -334,6 +334,7 @@ def _close_spot(state: dict[str, Any], bar: dict[str, Any], price: Decimal,
 def _open_options(state: dict[str, Any], config: dict[str, Any], bar: dict[str, Any],
                   legs: list[dict[str, Any]], leg_bars: list[dict[str, Any]], spot: Decimal,
                   signal: dict[str, Any], trades: list[dict[str, Any]]) -> bool:
+    legs = [dict(leg) for leg in legs]
     currency = config['settlement_currency']
     cash_key = 'cash_btc' if currency == 'BTC' else 'cash_quote'
     slippage = config['slippage_bps']
@@ -342,6 +343,37 @@ def _open_options(state: dict[str, Any], config: dict[str, Any], bar: dict[str, 
     next_cash = _d(state[cash_key])
     fees = Decimal(0)
     margin = Decimal(0)
+    requested_contracts = int(config['contracts'])
+    risk_limited = config['strategy_id'] == 'volatility_expansion'
+    filled_contracts = requested_contracts
+    risk_budget_quote = None
+    debit_quote = Decimal(0)
+    if risk_limited:
+        unit_cost_quote = Decimal(0)
+        for leg, candle in zip(legs, leg_bars):
+            signed = int(leg['signed_contracts'])
+            if signed <= 0 or signed % requested_contracts:
+                raise ValueError('Estrutura de expansão de volatilidade precisa ter pernas compradas e contratos-base inteiros.')
+            fill = _slipped(_d(candle['open']), signed, slippage)
+            size = _d(leg['contract_size'])
+            unit_cost = (Decimal(signed // requested_contracts) * size * fill
+                         * (Decimal(1) + _d(fee_rate) / Decimal(100)))
+            unit_cost_quote += unit_cost * (spot if currency == 'BTC' else Decimal(1))
+        equity_quote = _d(state['cash_quote']) + _d(state['cash_btc']) * spot
+        risk_budget_quote = equity_quote * _d(config.get('risk_budget_pct', 5)) / Decimal(100)
+        available_quote = _d(state[cash_key]) * (spot if currency == 'BTC' else Decimal(1))
+        if unit_cost_quote <= 0 or risk_budget_quote <= 0 or available_quote <= 0:
+            state['counts']['rejected_risk_budget'] += 1
+            return False
+        by_budget = int(risk_budget_quote // unit_cost_quote)
+        by_cash = int(available_quote // unit_cost_quote)
+        filled_contracts = min(requested_contracts, by_budget, by_cash)
+        if filled_contracts < 1:
+            state['counts']['rejected_risk_budget'] += 1
+            return False
+        debit_quote = unit_cost_quote * filled_contracts
+        for leg in legs:
+            leg['signed_contracts'] = (int(leg['signed_contracts']) // requested_contracts) * filled_contracts
     for leg, candle in zip(legs, leg_bars):
         signed = int(leg['signed_contracts'])
         fill = _slipped(_d(candle['open']), signed, slippage)
@@ -366,7 +398,14 @@ def _open_options(state: dict[str, Any], config: dict[str, Any], bar: dict[str, 
              'settlement_currency': currency, 'legs': [], 'entry_fees': _s(fees),
              'exit_fees': '0', 'pnl_native': None, 'pnl_quote': None,
              'reason_entry': signal.get('reason'), 'reason_exit': None,
-             'margin_model': 'Deribit Standard Margin estimado, sem offsets entre pernas'}
+             'factor_score': signal.get('factor_score'),
+             'factor_values': signal.get('factor_values', {}),
+             'contracts_requested': requested_contracts,
+             'contracts_filled': filled_contracts,
+             'risk_budget_quote': _s(risk_budget_quote) if risk_budget_quote is not None else None,
+             'debit_at_entry_quote': _s(debit_quote) if risk_limited else None,
+             'margin_model': ('Débito da estrutura comprada limitado pelo orçamento configurado'
+                              if risk_limited else 'Deribit Standard Margin estimado, sem offsets entre pernas')}
     for leg in records:
         trade['legs'].append({'instrument_name': leg['instrument_name'], 'side': leg['option_type'],
                               'signed_contracts': leg['signed_contracts'], 'strike': leg['strike'],
@@ -381,9 +420,9 @@ def _open_options(state: dict[str, Any], config: dict[str, Any], bar: dict[str, 
         target = _d(bar['open']) - stop * _d(signal['reward_risk'])
     state['position'] = {'kind': 'options', 'trade': trade, 'legs': records,
                          'settlement_currency': currency, 'entry_ms': bar['time'] * 1000,
-                         'underlying_entry': _s(_d(bar['open'])), 'stop_distance': _s(stop),
+                         'underlying_entry': _s(_d(signal.get('underlying_price', bar['open']))), 'stop_distance': _s(stop),
                          'target_price': _s(target) if target is not None else None, 'bars_held': 0}
-    state['risk_status'] = 'estimated_margin'
+    state['risk_status'] = 'budgeted_long_debit' if risk_limited else 'estimated_margin'
     state['counts']['fills'] += 1
     return True
 
@@ -448,14 +487,20 @@ def _process_page(run: dict[str, Any], config: dict[str, Any], bars: list[dict[s
                   state: dict[str, Any], universe: list[dict[str, Any]],
                   metadata_cache: dict[str, dict[str, Any]],
                   option_cache: dict[tuple[str, int, int], tuple[dict[int, dict[str, Any]], bool]],
-                  db_path: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+                  db_path: str | None = None,
+                  reference_bars: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     points: list[dict[str, Any]] = []
     trades: list[dict[str, Any]] = []
     step_ms = RESOLUTIONS[config['resolution']][1] * 1000
     max_history = 2000
     stopped = False
+    reference_by_time = ({item['time']: item for item in reference_bars}
+                         if reference_bars is not None else None)
     for bar in bars:
         now_ms = bar['time'] * 1000
+        signal_bar = reference_by_time.get(bar['time']) if reference_by_time is not None else bar
+        if signal_bar is None:
+            raise data.DataUnavailable(f'Preço de referência ausente no candle {bar["time"]}.')
         if state['cursor_ms'] is not None and now_ms <= state['cursor_ms']:
             continue
         safe_state = deepcopy(state)
@@ -490,15 +535,16 @@ def _process_page(run: dict[str, Any], config: dict[str, Any], bars: list[dict[s
                 else:
                     state['counts']['unfilled_zero_volume'] += 1
                     state['pending'] = None
-            elif pending['action'] == 'enter_short' and pending['kind'] == 'options':
+            elif pending['action'] in {'enter_short', 'enter_long_vol'} and pending['kind'] == 'options':
                 if now_ms >= int(pending['expires_ms']):
                     _finish_unfilled_option_entry(state, pending)
                     state['pending'] = None
                 else:
                     leg_bars, no_fill_reason = _leg_candles(pending['legs'], now_ms, config, option_cache, db_path)
                     if leg_bars:
+                        fill_signal = {**pending, 'underlying_price': signal_bar['open']}
                         if _open_options(state, config, bar, pending['legs'], leg_bars,
-                                         _d(bar['open']), pending, trades):
+                                         _d(bar['open']), fill_signal, trades):
                             state['pending'] = None
                         else:
                             state['pending'] = None
@@ -566,7 +612,7 @@ def _process_page(run: dict[str, Any], config: dict[str, Any], bars: list[dict[s
             state['borrow_cost_quote'] = _s(_d(state['borrow_cost_quote']) + borrow)
 
         history = state['history']
-        signal_input = history + [bar]
+        signal_input = history + [signal_bar]
         index = len(signal_input) - 1
         signal_state: dict[str, Any] = {'position_open': bool(state.get('position'))}
         if state.get('position'):
@@ -578,27 +624,31 @@ def _process_page(run: dict[str, Any], config: dict[str, Any], bars: list[dict[s
         signal = strategy_signal(config['strategy_id'], signal_input, index, config['params'], signal_state)
         if signal.action:
             state['counts']['signals'] += 1
-            if signal.action == 'enter_short' and not state.get('position') and not state.get('pending'):
+            if signal.action in {'enter_short', 'enter_long_vol'} and not state.get('position') and not state.get('pending'):
                 if config['asset'] == 'spot':
+                    if signal.action != 'enter_short':
+                        raise ValueError('A estratégia selecionada não é compatível com spot.')
                     target = signal.target_price
                     state['pending'] = {'kind': 'spot', 'action': 'enter_short', 'reason': signal.reason,
                                         'stop_distance': signal.stop_distance,
                                         'target_price': target, 'reward_risk': config['params'].get('reward_risk')}
                 else:
                     fill_ms = now_ms + step_ms
-                    legs = _select_option_legs(config, universe, metadata_cache, float(spot),
+                    legs = _select_option_legs(config, universe, metadata_cache, float(signal_bar['close']),
                                                now_ms + step_ms, fill_ms)
                     if legs:
-                        state['pending'] = {'kind': 'options', 'action': 'enter_short', 'reason': signal.reason,
+                        state['pending'] = {'kind': 'options', 'action': signal.action, 'reason': signal.reason,
                                             'legs': legs, 'stop_distance': signal.stop_distance,
                                             'target_price': signal.target_price,
                                             'reward_risk': config['params'].get('reward_risk'),
+                                            'factor_score': signal.factor_score,
+                                            'factor_values': dict(signal.factor_values),
                                             'expires_ms': min(int(leg['expiration_ms']) for leg in legs),
                                             'saw_zero_volume': False, 'had_unknown_data': False}
                     else:
                         state['counts']['rejected_contract'] += 1
                         _append_warning(state, 'no_historical_contract_set_available_at_signal')
-            elif signal.action == 'exit_short' and state.get('position') and not state.get('pending'):
+            elif signal.action in {'exit_short', 'exit_long_vol'} and state.get('position') and not state.get('pending'):
                 state['pending'] = {'kind': state['position']['kind'], 'action': 'exit_short',
                                     'reason': signal.reason}
 
@@ -645,12 +695,16 @@ def _metrics(state: dict[str, Any], config: dict[str, Any], points: list[dict[st
     return_available = total_return is not None and not execution_unknown
     drawdown_available = state['metrics_valid'] and return_available
     wins = sum(value > 0 for value in pnl)
+    factor_scores = [float(trade['factor_score']) for trade in closed
+                     if isinstance(trade.get('factor_score'), (int, float))
+                     and math.isfinite(float(trade['factor_score']))]
     return {'total_return_pct': total_return * 100 if return_available else None,
             'initial_equity_quote': initial_equity,
             'realized_pnl_return_pct': realized_pnl_return,
             'max_drawdown_pct': float(_d(state['max_drawdown']) * 100) if drawdown_available else None,
             'closed_trades': len(closed), 'open_trades': sum(trade['status'] == 'open' for trade in trades),
             'win_rate_pct': wins / len(closed) * 100 if closed else None,
+            'mean_entry_factor_score': sum(factor_scores) / len(factor_scores) if factor_scores else None,
             'net_pnl_quote': final_equity - initial_equity if return_available else None,
             'realized_pnl_quote': realized_pnl,
             'realized_pnl_available': realized_pnl_available,
@@ -763,7 +817,10 @@ class BacktestWorker:
     def _process(self, run: dict[str, Any], generation: int) -> None:
         config = run['config']
         state = run['checkpoint'] if run['checkpoint'] else _new_checkpoint(config)
-        state.setdefault('counts', _new_checkpoint(config)['counts'])
+        default_counts = _new_checkpoint(config)['counts']
+        counts = state.setdefault('counts', {})
+        for key, value in default_counts.items():
+            counts.setdefault(key, value)
         state.setdefault('warnings', [])
         state.setdefault('last_marks', {})
         universe: list[dict[str, Any]] = []
@@ -781,22 +838,44 @@ class BacktestWorker:
         end = config['end_ms']
         step_ms = RESOLUTIONS[config['resolution']][1] * 1000
         cursor = state.get('cursor_ms')
+        reference_market = config.get('reference_market', 'spot')
+        signal_market = 'perpetual' if config['asset'] == 'options' and reference_market == 'perpetual' else 'spot'
+        signal_instrument = 'BTC-PERPETUAL' if signal_market == 'perpetual' else data.SPOT_INSTRUMENT
         while start < end:
             current_month_start, current_month_end = _month_bounds(start)
-            block_start = max(start, current_month_start)
-            block_end = min(end, current_month_end)
-            for page_start, page_end, page in data.iter_candle_pages('spot', data.SPOT_INSTRUMENT,
+            block_start = max(start, ceil_interval(current_month_start, config['resolution']))
+            block_end = min(end, ceil_interval(current_month_end, config['resolution']))
+            if block_end <= block_start:
+                start = max(start + step_ms, block_end)
+                continue
+            for page_start, page_end, signal_page in data.iter_candle_pages(signal_market, signal_instrument,
                                                                        config['resolution'], block_start, block_end,
                                                                        db_path=self.db_path):
-                if page['status'] != 'ok':
-                    raise data.DataUnavailable(f'Série spot indisponível em {page_start}–{page_end}.')
-                bars = page['candles']
+                if signal_page['status'] != 'ok':
+                    raise data.DataUnavailable(f'Série de referência {signal_market} indisponível em {page_start}–{page_end}.')
+                reference_bars = None
+                bars = signal_page['candles']
+                if signal_market == 'perpetual':
+                    spot_page_iter = data.iter_candle_pages('spot', data.SPOT_INSTRUMENT,
+                                                            config['resolution'], page_start, page_end,
+                                                            db_path=self.db_path)
+                    try:
+                        spot_page_start, spot_page_end, spot_page = next(spot_page_iter)
+                    except StopIteration as exc:
+                        raise data.DataUnavailable('Série BTC_USDC ausente para conversão do backtest de opções.') from exc
+                    if (spot_page_start != page_start or spot_page_end != page_end
+                            or spot_page['status'] != 'ok'):
+                        raise data.DataUnavailable(f'Série BTC_USDC desalinhada em {page_start}–{page_end}.')
+                    reference_bars = signal_page['candles']
+                    bars = spot_page['candles']
+                    if [item['time'] for item in bars] != [item['time'] for item in reference_bars]:
+                        raise data.DataUnavailable(f'Séries BTC_USDC e BTC-PERPETUAL desalinhadas em {page_start}–{page_end}.')
                 if cursor is not None:
                     bars = [bar for bar in bars if bar['time'] * 1000 > cursor]
                 if bars:
                     points, trades, pending_settlement = _process_page(
                         run, config, bars, state, universe, self._metadata_cache,
-                        option_cache, self.db_path)
+                        option_cache, self.db_path, reference_bars=reference_bars)
                     if pending_settlement:
                         reason = state.pop('error', 'Preço oficial de liquidação indisponível.')
                         progress = max(0, min(1, (state['cursor_ms'] - test_start + step_ms) / (end - test_start))) if state.get('cursor_ms') is not None else 0
@@ -826,7 +905,7 @@ class BacktestWorker:
                         return
             start = block_end
         pending = state.get('pending')
-        if pending and pending.get('action') == 'enter_short':
+        if pending and pending.get('action') in {'enter_short', 'enter_long_vol'}:
             if pending.get('kind') == 'options':
                 _finish_unfilled_option_entry(state, pending, end_of_test=True)
             else:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -9,11 +11,14 @@ from pathlib import Path
 import sqlite3
 import time
 import uuid
+import zlib
 from typing import Any, Iterator
 
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DATABASE = ROOT / 'dados_backtest' / 'backtest.sqlite3'
+DEFAULT_CACHE_MAX_MB = 1500
+_COMPRESSED_PAYLOAD_PREFIX = 'zlib1:'
 STATES = {'queued', 'checking', 'running', 'paused', 'completed', 'cancelled', 'failed'}
 
 
@@ -24,6 +29,24 @@ def database_path() -> Path:
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def _store_payload(encoded: str) -> str:
+    compressed = zlib.compress(encoded.encode('utf-8'), level=6)
+    return _COMPRESSED_PAYLOAD_PREFIX + base64.b64encode(compressed).decode('ascii')
+
+
+def _load_payload(stored: str) -> dict[str, Any]:
+    try:
+        if stored.startswith(_COMPRESSED_PAYLOAD_PREFIX):
+            binary = base64.b64decode(stored[len(_COMPRESSED_PAYLOAD_PREFIX):], validate=True)
+            encoded = zlib.decompress(binary).decode('utf-8')
+        else:
+            encoded = stored
+        payload = json.loads(encoded)
+    except (ValueError, UnicodeDecodeError, binascii.Error, zlib.error, json.JSONDecodeError) as exc:
+        raise ValueError('Página histórica persistida corrompida.') from exc
+    return payload
 
 
 def _now_ms() -> int:
@@ -251,14 +274,58 @@ def claim_next(owner: str, generation: int, path: str | Path | None = None) -> d
         return _decode_run(claimed)
 
 
+def compress_cached_pages(*, path: str | Path | None = None, batch_size: int = 128) -> dict[str, int]:
+    """Losslessly compress legacy JSON pages in small transactions."""
+    if type(batch_size) is not int or batch_size < 1:
+        raise ValueError('Tamanho do lote de compressão inválido.')
+    pages_compressed = bytes_before = bytes_after = 0
+    while True:
+        with connect(path) as db:
+            rows = db.execute('''SELECT market,instrument,resolution,start_ms,end_ms,payload_json,content_hash
+                FROM backtest_data_pages WHERE substr(payload_json,1,?)<>? LIMIT ?''',
+                (len(_COMPRESSED_PAYLOAD_PREFIX), _COMPRESSED_PAYLOAD_PREFIX, batch_size)).fetchall()
+            if not rows:
+                break
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                for row in rows:
+                    payload = json.loads(row['payload_json'])
+                    encoded = _canonical(payload)
+                    if hashlib.sha256(encoded.encode()).hexdigest() != row['content_hash']:
+                        raise ValueError('Página histórica persistida corrompida; compressão interrompida.')
+                    stored = _store_payload(encoded)
+                    db.execute('''UPDATE backtest_data_pages SET payload_json=? WHERE market=? AND instrument=?
+                        AND resolution=? AND start_ms=? AND end_ms=?''',
+                        (stored, row['market'], row['instrument'], row['resolution'], row['start_ms'], row['end_ms']))
+                    pages_compressed += 1
+                    bytes_before += len(row['payload_json'])
+                    bytes_after += len(stored)
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+    if pages_compressed:
+        with connect(path) as db:
+            if db.execute('PRAGMA auto_vacuum').fetchone()[0] == 0:
+                db.execute('PRAGMA auto_vacuum=INCREMENTAL')
+                db.execute('VACUUM')
+            else:
+                while db.execute('PRAGMA freelist_count').fetchone()[0] > 0:
+                    db.execute('PRAGMA incremental_vacuum(1024)')
+    return {'pages_compressed': pages_compressed, 'bytes_before': bytes_before,
+            'bytes_after': bytes_after}
+
+
 def save_page(*, market: str, instrument: str, resolution: str, start_ms: int,
               end_ms: int, source: str, status: str, version: str,
-              candles: list[dict[str, Any]], path: str | Path | None = None) -> list[dict[str, Any]]:
+              candles: list[dict[str, Any]], path: str | Path | None = None,
+              max_cache_bytes: int | None = None) -> list[dict[str, Any]]:
     if status not in {'ok', 'unavailable'} or end_ms <= start_ms:
         raise ValueError('Página histórica inválida.')
     payload = {'status': status, 'candles': candles}
     encoded = _canonical(payload)
     digest = hashlib.sha256(encoded.encode()).hexdigest()
+    stored_payload = _store_payload(encoded)
     with connect(path) as db:
         db.execute('BEGIN IMMEDIATE')
         old = db.execute('''SELECT payload_json,content_hash,status FROM backtest_data_pages
@@ -267,30 +334,45 @@ def save_page(*, market: str, instrument: str, resolution: str, start_ms: int,
         if old and market == 'delivery' and old['status'] == 'unavailable' and status == 'ok':
             db.execute('''UPDATE backtest_data_pages SET source=?,status=?,version=?,payload_json=?,
                 content_hash=?,fetched_ms=? WHERE market=? AND instrument=? AND resolution=? AND start_ms=? AND end_ms=?''',
-                (source, status, version, encoded, digest, _now_ms(), market, instrument, resolution, start_ms, end_ms))
+                (source, status, version, stored_payload, digest, _now_ms(), market, instrument, resolution, start_ms, end_ms))
         elif old and old['content_hash'] != digest:
             db.rollback()
             raise ValueError('A Deribit retornou conteúdo divergente para a mesma página histórica.')
+        elif old and not old['payload_json'].startswith(_COMPRESSED_PAYLOAD_PREFIX):
+            db.execute('''UPDATE backtest_data_pages SET payload_json=?
+                WHERE market=? AND instrument=? AND resolution=? AND start_ms=? AND end_ms=?''',
+                (stored_payload, market, instrument, resolution, start_ms, end_ms))
         elif not old:
             db.execute('''INSERT INTO backtest_data_pages
                 (market,instrument,resolution,start_ms,end_ms,source,status,version,payload_json,content_hash,fetched_ms)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                (market, instrument, resolution, start_ms, end_ms, source, status, version, encoded, digest, _now_ms()))
+                (market, instrument, resolution, start_ms, end_ms, source, status, version, stored_payload, digest, _now_ms()))
             # Cache persistente e compartilhado entre runs, com limite lógico de disco.
-            try:
-                max_bytes = max(1, int(os.environ.get('OPTIMO_BACKTEST_CACHE_MAX_MB', '256'))) * 1024 * 1024
-            except ValueError:
-                max_bytes = 256 * 1024 * 1024
+            if max_cache_bytes is None:
+                try:
+                    max_bytes = max(1, int(os.environ.get(
+                        'OPTIMO_BACKTEST_CACHE_MAX_MB', str(DEFAULT_CACHE_MAX_MB)))) * 1024 * 1024
+                except ValueError:
+                    max_bytes = DEFAULT_CACHE_MAX_MB * 1024 * 1024
+            else:
+                if type(max_cache_bytes) is not int or max_cache_bytes < 0:
+                    db.rollback()
+                    raise ValueError('Limite de cache inválido.')
+                max_bytes = max_cache_bytes
             total = db.execute('SELECT COALESCE(SUM(length(payload_json)),0) AS size FROM backtest_data_pages').fetchone()['size']
-            while total > max_bytes:
-                oldest = db.execute('''SELECT market,instrument,resolution,start_ms,end_ms,length(payload_json) AS size
-                    FROM backtest_data_pages ORDER BY fetched_ms LIMIT 1''').fetchone()
-                if not oldest:
-                    break
-                db.execute('''DELETE FROM backtest_data_pages WHERE market=? AND instrument=?
-                    AND resolution=? AND start_ms=? AND end_ms=?''',
-                    (oldest['market'], oldest['instrument'], oldest['resolution'], oldest['start_ms'], oldest['end_ms']))
-                total -= oldest['size']
+            if max_cache_bytes is not None and max_bytes and total > max_bytes:
+                db.rollback()
+                raise ValueError('Limite explícito do cache excedido; páginas anteriores foram preservadas.')
+            if max_cache_bytes is None:
+                while total > max_bytes:
+                    oldest = db.execute('''SELECT market,instrument,resolution,start_ms,end_ms,length(payload_json) AS size
+                        FROM backtest_data_pages ORDER BY fetched_ms LIMIT 1''').fetchone()
+                    if not oldest:
+                        break
+                    db.execute('''DELETE FROM backtest_data_pages WHERE market=? AND instrument=?
+                        AND resolution=? AND start_ms=? AND end_ms=?''',
+                        (oldest['market'], oldest['instrument'], oldest['resolution'], oldest['start_ms'], oldest['end_ms']))
+                    total -= oldest['size']
         db.commit()
         db.execute('PRAGMA incremental_vacuum(256)')
     return candles
@@ -298,19 +380,56 @@ def save_page(*, market: str, instrument: str, resolution: str, start_ms: int,
 
 def read_page(*, market: str, instrument: str, resolution: str,
               start_ms: int, end_ms: int, path: str | Path | None = None) -> dict[str, Any] | None:
+    if end_ms <= start_ms:
+        raise ValueError('Intervalo de leitura do cache inválido.')
     with connect(path) as db:
-        row = db.execute('''SELECT payload_json,source,version,content_hash FROM backtest_data_pages
+        rows = db.execute('''SELECT start_ms,end_ms,payload_json,source,version,content_hash FROM backtest_data_pages
             WHERE market=? AND instrument=? AND resolution=? AND start_ms=? AND end_ms=?''',
-            (market, instrument, resolution, start_ms, end_ms)).fetchone()
-        if not row:
+            (market, instrument, resolution, start_ms, end_ms)).fetchall()
+        if not rows:
+            rows = db.execute('''SELECT start_ms,end_ms,payload_json,source,version,content_hash FROM backtest_data_pages
+                WHERE market=? AND instrument=? AND resolution=? AND start_ms<? AND end_ms>?
+                ORDER BY start_ms,end_ms''',
+                (market, instrument, resolution, end_ms, start_ms)).fetchall()
+        if not rows:
             return None
-        result = json.loads(row['payload_json'])
-        if hashlib.sha256(_canonical(result).encode()).hexdigest() != row['content_hash']:
-            raise ValueError('Página histórica persistida corrompida.')
-        db.execute('''UPDATE backtest_data_pages SET fetched_ms=? WHERE market=? AND instrument=?
+        selected = []
+        cursor = start_ms
+        while cursor < end_ms:
+            covering = [row for row in rows if row['start_ms'] <= cursor < row['end_ms']]
+            if not covering:
+                return None
+            row = max(covering, key=lambda item: item['end_ms'])
+            selected.append(row)
+            cursor = min(end_ms, row['end_ms'])
+
+        candles: dict[int, dict[str, Any]] = {}
+        statuses = []
+        sources = set()
+        versions = []
+        for row in selected:
+            payload = _load_payload(row['payload_json'])
+            if hashlib.sha256(_canonical(payload).encode()).hexdigest() != row['content_hash']:
+                raise ValueError('Página histórica persistida corrompida.')
+            statuses.append(payload['status'])
+            sources.add(row['source'])
+            versions.append(row['version'])
+            for candle in payload['candles']:
+                timestamp_ms = int(candle['time']) * 1000
+                if start_ms <= timestamp_ms < end_ms:
+                    previous = candles.get(timestamp_ms)
+                    if previous is not None and _canonical(previous) != _canonical(candle):
+                        raise ValueError('Páginas históricas sobrepostas contêm candles divergentes.')
+                    candles[timestamp_ms] = candle
+        db.executemany('''UPDATE backtest_data_pages SET fetched_ms=? WHERE market=? AND instrument=?
             AND resolution=? AND start_ms=? AND end_ms=?''',
-            (_now_ms(), market, instrument, resolution, start_ms, end_ms))
-        result.update(source=row['source'], version=row['version'])
+            [(_now_ms(), market, instrument, resolution, row['start_ms'], row['end_ms'])
+             for row in selected])
+        result = {'status': 'ok' if 'ok' in statuses else 'unavailable',
+                  'candles': [candles[key] for key in sorted(candles)]}
+        result['source'] = next(iter(sources)) if len(sources) == 1 else 'combined cached pages'
+        result['version'] = versions[0] if len(versions) == 1 else 'combined:' + hashlib.sha256(
+            '|'.join(versions).encode()).hexdigest()[:16]
         return result
 
 
