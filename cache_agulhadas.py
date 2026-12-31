@@ -14,7 +14,7 @@ from tempo_real import pagina_atual
 
 HOUR = 3_600
 QUARTER_HOUR = 900
-INITIAL_DAYS = 30
+INITIAL_DAYS = 90
 RESOLUTIONS = {"15M": QUARTER_HOUR, "1H": HOUR}
 DEFAULT_DB = Path(__file__).resolve().parent / "dados_backtest" / "agulhadas.sqlite3"
 
@@ -99,16 +99,26 @@ def atualizar_cache(path: str | Path = DEFAULT_DB, *, now: int | None = None,
             existing = db.execute(
                 "SELECT time FROM candles WHERE resolution=? ORDER BY time", (resolution,)
             ).fetchall()
+            target_start = end - INITIAL_DAYS * 24 * HOUR
             if existing:
                 times = [row["time"] for row in existing]
                 if any(right - left != step for left, right in zip(times, times[1:])):
                     raise ValueError(f"Cache local contém lacunas ou duplicatas em {resolution}.")
-                start = max(times[-1] - step, times[0])
+                intervals = []
+                if times[0] > target_start:
+                    intervals.append((target_start, times[0]))
+                tail_start = max(times[-1] - step, times[0])
+                if tail_start < end:
+                    intervals.append((tail_start, end))
             else:
-                start = end - INITIAL_DAYS * 24 * HOUR
-            if start % step or end <= start:
-                raise ValueError(f"Limites do cache desalinhados em {resolution}.")
-            pending[resolution] = _fetch_interval(resolution, start, end, fetch_page)
+                intervals = [(target_start, end)]
+            bars_by_time: dict[int, dict[str, Any]] = {}
+            for start, interval_end in intervals:
+                if start % step or interval_end % step or interval_end <= start:
+                    raise ValueError(f"Limites do cache desalinhados em {resolution}.")
+                fetched = _fetch_interval(resolution, start, interval_end, fetch_page)
+                bars_by_time.update({bar["time"]: bar for bar in fetched})
+            pending[resolution] = [bars_by_time[timestamp] for timestamp in sorted(bars_by_time)]
 
         # Só publicar as duas resoluções depois que ambas foram obtidas e validadas.
         with db:
