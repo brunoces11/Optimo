@@ -1,5 +1,5 @@
-.lab { color: #e4ebf3; background: #0c1016; }
-.lab-header { gap: 10px; }
+.lab { display: flex; flex-direction: column; width: 100%; height: 100%; color: #e4ebf3; background: #0c1016; }
+.lab-header { display: flex; align-items: center; flex: 0 0 auto; gap: 10px; padding: 10px 12px; }
 .lab-header strong { font-size: 13px; letter-spacing: .04em; }
 .lab-header > span { color: #8290a1; font-size: 12px; }
 .lab-header .lab-caption { margin-left: auto; }
@@ -8,8 +8,9 @@
 .lab-chart { position: relative; flex: 1; min-width: 0; overflow: hidden; background: repeating-linear-gradient(to right, transparent 0 119px, #17212a 120px), repeating-linear-gradient(to bottom, transparent 0 79px, #17212a 80px); }
 .lab-chart-title { pointer-events: none; z-index: 1; position: absolute; top: 10px; left: 12px; color: #aebac9; font-size: 12px; }
 .lab-chart-title span { color: #718094; }
-.lab-chart-surface { position: absolute; inset: 0; }
-.lab-card-layer { position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none; }
+.lab-chart-surface { position: absolute; z-index: 0; inset: 0; }
+.lab-card-layer { position: absolute; z-index: 2; top: 0; left: 0; overflow: hidden; pointer-events: none; }
+.lab-card-label { padding: 4px 8px; color: #aebac9; border-bottom: 1px solid #36475a; font-size: 11px; font-weight: 600; }
 .lab-option-card { position: absolute; visibility: hidden; pointer-events: auto; touch-action: none; cursor: grab; border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .lab-option-card table { border-collapse: collapse; }
 .lab-option-card th { padding: 2px 8px; color: #17212e; background: #c8d7e8; font-size: 11px; line-height: 1.25; text-align: left; }

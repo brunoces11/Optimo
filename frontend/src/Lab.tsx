@@ -16,11 +16,19 @@ const futureRows = [
   { type: 'P', expiry: '29/01/2027', strike: '46.000', value: '0,0393' },
 ];
 
+// Separate identity and data keep Card 3 ready for its own behavior.
+const experimentalRows = futureRows.map(row => ({ ...row }));
+const condensedCards = [
+  { id: 'future', label: 'Card 2', rows: futureRows },
+  { id: 'experimental', label: 'Card 3', rows: experimentalRows },
+];
+
 export default function Lab() {
   const chartElement = useRef<HTMLDivElement>(null);
   const cardLayer = useRef<HTMLDivElement>(null);
   const cardDrag = useRef<{ id: string; pointer: number; x: number; y: number; left: number; top: number } | null>(null);
-  const offsets = useRef<Record<string, { x: number; y: number }>>({ original: { x: -190, y: -80 }, future: { x: 25, y: -80 } });
+  const cardScale = useRef(1);
+  const offsets = useRef<Record<string, { x: number; y: number }>>({ original: { x: 0, y: 0 }, future: { x: 0, y: 0 }, experimental: { x: 0, y: 0 } });
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
@@ -31,7 +39,7 @@ export default function Lab() {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: '#0c1016' }, textColor: '#8e9aaa', attributionLogo: false },
       grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
-      rightPriceScale: { borderColor: '#26303d' },
+      rightPriceScale: { borderColor: '#26303d', scaleMargins: { top: 0.1, bottom: 0.1 } },
       timeScale: { borderColor: '#26303d', timeVisible: true },
       crosshair: { mode: CrosshairMode.Normal },
       localization: { locale: 'pt-BR', priceFormatter: (price: number) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(price) },
@@ -40,23 +48,54 @@ export default function Lab() {
     const reference = chart.addSeries(LineSeries, { color: 'transparent', lineVisible: false, lastValueVisible: false, priceLineVisible: false });
     const start = Math.floor(Date.now() / 3600000) * 3600 - 1000 * 3600;
     reference.setData(Array.from({ length: 2001 }, (_, index) => ({ time: (start + index * 3600) as UTCTimestamp, value: 40000 })));
-    chart.timeScale().setVisibleLogicalRange({ from: 960, to: 1040 });
     const priceScale = chart.priceScale('right');
-    priceScale.setAutoScale(false);
-    priceScale.setVisibleRange({ from: 30000, to: 50000 });
 
     let frame = 0;
+    let initialized = false;
+    let paneWidth = 0;
+    let paneHeight = 0;
+    const cards = Array.from(layer.querySelectorAll<HTMLElement>('[data-lab-card]'));
+    const fitCards = () => {
+      const pane = chart.paneSize();
+      if (!cards.length || pane.width <= 0 || pane.height <= 0) return;
+      const left = Math.min(...cards.map(card => offsets.current[card.dataset.labCard!].x));
+      const right = Math.max(...cards.map(card => offsets.current[card.dataset.labCard!].x + card.offsetWidth));
+      const top = Math.min(...cards.map(card => offsets.current[card.dataset.labCard!].y));
+      const bottom = Math.max(...cards.map(card => offsets.current[card.dataset.labCard!].y + card.offsetHeight));
+      for (const card of cards) {
+        const offset = offsets.current[card.dataset.labCard!];
+        offset.x -= (left + right) / 2;
+        offset.y -= (top + bottom) / 2;
+      }
+      cardScale.current = Math.min(1, Math.max(1, pane.width - 40) / (right - left), Math.max(1, pane.height - 40) / (bottom - top));
+      chart.timeScale().setVisibleLogicalRange({ from: 960, to: 1040 });
+      priceScale.setVisibleRange({ from: 30000, to: 50000 });
+    };
     const render = () => {
-      const x = chart.timeScale().logicalToCoordinate(1000 as import('lightweight-charts').Logical);
-      const y = reference.priceToCoordinate(40000);
       const pane = chart.paneSize();
       layer.style.width = `${pane.width}px`;
       layer.style.height = `${pane.height}px`;
-      for (const id of ['original', 'future']) {
-        const card = layer.querySelector<HTMLElement>(`[data-lab-card="${id}"]`);
-        if (!card) continue;
+      if (pane.width > 0 && pane.height > 0) {
+        if (!initialized) {
+          let left = 0;
+          for (const card of cards) {
+            offsets.current[card.dataset.labCard!] = { x: left, y: -card.offsetHeight / 2 };
+            left += card.offsetWidth + 24;
+          }
+          initialized = true;
+          fitCards();
+        } else if (pane.width !== paneWidth || pane.height !== paneHeight) {
+          fitCards();
+        }
+      }
+      paneWidth = pane.width;
+      paneHeight = pane.height;
+      const x = chart.timeScale().logicalToCoordinate(1000 as import('lightweight-charts').Logical);
+      const y = reference.priceToCoordinate(40000);
+      for (const card of cards) {
+        const id = card.dataset.labCard!;
         card.style.visibility = x === null || y === null ? 'hidden' : 'visible';
-        if (x !== null && y !== null) { card.style.left = `${x + offsets.current[id].x}px`; card.style.top = `${y + offsets.current[id].y}px`; }
+        if (x !== null && y !== null) { card.style.left = `${x + offsets.current[id].x * cardScale.current}px`; card.style.top = `${y + offsets.current[id].y * cardScale.current}px`; card.style.transform = `scale(${cardScale.current})`; card.style.transformOrigin = 'top left'; }
       }
       frame = window.requestAnimationFrame(render);
     };
@@ -114,7 +153,16 @@ export default function Lab() {
       priceScale.setAutoScale(false);
       priceScale.setVisibleRange({ from: anchor + (range.from - anchor) * factor, to: anchor + (range.to - anchor) * factor });
     };
-    const keyDown = (event: KeyboardEvent) => { if (event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]'))) { space = true; event.preventDefault(); } };
+    const keyDown = (event: KeyboardEvent) => {
+      const editing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+      if (editing) return;
+      if (['KeyO', 'Digit0', 'Numpad0'].includes(event.code) && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        fitCards();
+        event.preventDefault();
+      } else if (event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        space = true; event.preventDefault();
+      }
+    };
     const keyUp = (event: KeyboardEvent) => { if (event.code === 'Space') space = false; if (event.key === 'Alt') alt = null; };
     const blur = () => { space = false; pan = null; alt = null; };
     const context = (event: MouseEvent) => event.preventDefault();
@@ -141,9 +189,14 @@ export default function Lab() {
   };
   const moveCard = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = cardDrag.current;
-    if (drag?.pointer === event.pointerId) offsets.current[drag.id] = { x: drag.left + event.clientX - drag.x, y: drag.top + event.clientY - drag.y };
+    if (drag?.pointer === event.pointerId) offsets.current[drag.id] = { x: drag.left + (event.clientX - drag.x) / cardScale.current, y: drag.top + (event.clientY - drag.y) / cardScale.current };
   };
-  const endCard = (event: ReactPointerEvent<HTMLDivElement>) => { if (cardDrag.current?.pointer === event.pointerId) cardDrag.current = null; };
+  const endCard = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (cardDrag.current?.pointer === event.pointerId) {
+      cardDrag.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
   const cardHandlers = (id: string) => ({ onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => startCard(event, id), onPointerMove: moveCard, onPointerUp: endCard, onPointerCancel: endCard });
 
   return <main className="lab">
@@ -154,12 +207,14 @@ export default function Lab() {
         <div className="lab-chart-title">BTC perpetual <span>· 1h</span></div>
         <div className="lab-chart-surface" ref={chartElement} />
         <div className="lab-card-layer" ref={cardLayer}>
-        <div className={`lab-option-card${selected === 'original' ? ' selected' : ''}`} data-lab-card="original" aria-label="Card de opções do Lab" {...cardHandlers('original')}>
+        <div className={`lab-option-card${selected === 'original' ? ' selected' : ''}`} data-lab-card="original" aria-label="Card original de produção" {...cardHandlers('original')}>
+          <div className="lab-card-label">Original · produção</div>
           <table><tbody><tr><th colSpan={3}>Venc. 29/01/2027</th></tr>{rows.map(([strike, value]) => <tr key={strike}><td>P</td><td>{strike}</td><td className="lab-card-up">▲ {value}</td></tr>)}</tbody></table>
         </div>
-        <div className={`lab-future-card${selected === 'future' ? ' selected' : ''}`} data-lab-card="future" aria-label="Card futuro de opções do Lab" {...cardHandlers('future')}>
-          <table aria-label="Opções com vencimento e valor projetado"><tbody>{futureRows.map(({ type, expiry, strike, value }) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
-        </div>
+        {condensedCards.map(card => <div key={card.id} className={`lab-future-card${selected === card.id ? ' selected' : ''}`} data-lab-card={card.id} aria-label={`${card.label} de opções do Lab`} {...cardHandlers(card.id)}>
+          <div className="lab-card-label">{card.label}</div>
+          <table aria-label="Opções com vencimento e valor projetado"><tbody>{card.rows.map(({ type, expiry, strike, value }) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
+        </div>)}
         </div>
       </section>
     </div>
