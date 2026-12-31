@@ -57,7 +57,7 @@ type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<strin
 const optionSessionKey = 'btc-graph:options-session-v1';
 const optionSnapshotKey = 'btc-graph:option-quotes-v1';
 const plotSetsKey = 'btc-graph:plot-sets-v1';
-type PlotSet = { id: string; name: string; optionPoints: OptionPoint[]; selectedStrikes: Record<string, string[]>; compactDates: string[] };
+type PlotSet = { id: string; name: string; optionPoints: OptionPoint[]; selectedStrikes: Record<string, string[]>; compactDates: string[]; polylineIds?: string[] };
 type PlotSetState = { activeId: string | null; sets: PlotSet[]; initialized: boolean };
 const nextPlotSetName = (sets: PlotSet[]) => {
   let index = 1;
@@ -78,7 +78,8 @@ const readPlotSetState = (): PlotSetState => {
         || !row.compactDates.every(date => typeof date === 'string')) return [];
       ids.add(row.id);
       return [{ id: row.id, name: row.name.trim().slice(0, 60) || 'Conjunto sem nome', optionPoints: restoreOptionPoints(row.optionPoints),
-        selectedStrikes: row.selectedStrikes as Record<string, string[]>, compactDates: row.compactDates as string[] }];
+        selectedStrikes: row.selectedStrikes as Record<string, string[]>, compactDates: row.compactDates as string[],
+        ...(Array.isArray(row.polylineIds) && row.polylineIds.every(id => typeof id === 'string') ? { polylineIds: row.polylineIds as string[] } : {}) }];
     });
     const activeId = typeof value.activeId === 'string' && sets.some(item => item.id === value.activeId) ? value.activeId : sets[0]?.id ?? null;
     return { activeId, sets, initialized: value.initialized === true || sets.length > 0 };
@@ -225,6 +226,19 @@ export default function App() {
         }
       }
     }
+    setPlotSetState(current => {
+      const legacy = current.sets.some(item => !item.polylineIds);
+      const sets = current.sets.map(item => ({ ...item, polylineIds: [...new Set([...(item.polylineIds ?? []), ...item.optionPoints.flatMap(point => point.polylineId ? [point.polylineId] : [])])] }));
+      const known = new Set(sets.flatMap(item => item.polylineIds));
+      const unassigned = layout.drawings.filter(item => item.tool === 'polyline_price' && !known.has(item.id)).map(item => item.id);
+      if (!sets.length) {
+        const saved = current.initialized ? null : layout.options ?? initialOptions;
+        const id = crypto.randomUUID();
+        return { activeId: id, initialized: true, sets: [{ id, name: 'Conjunto 1', optionPoints: restoreOptionPoints(saved?.optionPoints), selectedStrikes: saved?.selectedStrikes ?? {}, compactDates: saved?.compactDates ?? [], polylineIds: unassigned }] };
+      }
+      if (legacy && unassigned.length) sets[0] = { ...sets[0], polylineIds: [...sets[0].polylineIds, ...unassigned] };
+      return { ...current, sets };
+    });
     setOptionsHydrated(true);
   }, [layoutLoaded, layout, optionsHydrated, initialOptions, plotSetState]);
   useEffect(() => {
@@ -414,6 +428,8 @@ export default function App() {
     setSelectedId(null);
     setSelectedDrawingIds([]);
   }, [selectedId, selectedDrawingIds, optionPoints, updateDrawings]);
+  const addPolylineToPlotSet = (id: string) => setPlotSetState(current => ({ ...current, sets: current.sets.map(item => item.id === current.activeId
+    ? { ...item, polylineIds: [...new Set([...(item.polylineIds ?? []), id])] } : item) }));
   useEffect(() => {
     const blocked = (event: ClipboardEvent) => event.defaultPrevented || clipboardEditable(event.target) || backtestOpen
       || document.body.classList.contains('target-mode-enabled') || Boolean(document.querySelector('dialog[open]'));
@@ -436,6 +452,7 @@ export default function App() {
         const pasted = drawings as Drawing[];
         event.preventDefault();
         updateDrawings(current => [...current, ...pasted]);
+        pasted.filter(item => item.tool === 'polyline_price').forEach(item => addPolylineToPlotSet(item.id));
         setSelectedId(null);
         setSelectedDrawingIds(pasted.map(item => item.id));
         setDrawingTool(null);
@@ -641,7 +658,7 @@ export default function App() {
   };
   const createPlotSet = () => {
     const id = crypto.randomUUID();
-    const item: PlotSet = { id, name: nextPlotSetName(plotSetState.sets), optionPoints: [], selectedStrikes: {}, compactDates: [] };
+    const item: PlotSet = { id, name: nextPlotSetName(plotSetState.sets), optionPoints: [], selectedStrikes: {}, compactDates: [], polylineIds: [] };
     setPlotSetState(current => ({ activeId: id, sets: [...current.sets, item], initialized: true }));
     setOptionPoints([]);
     setSelectedStrikes({});
@@ -688,6 +705,8 @@ export default function App() {
   const contractExpiration = (contract: OptionPoint['contracts'][number]) => contract.expiration_timestamp
     ?? optionInstruments.find(item => item.instrument_name === contract.instrument_name)?.expiration_timestamp;
   const activeOptionPoints = optionPoints.filter(point => !point.polylineId || layout.drawings.some(drawing => drawing.id === point.polylineId));
+  const activePolylineIds = new Set(plotSetState.sets.find(item => item.id === plotSetState.activeId)?.polylineIds ?? []);
+  const activeDrawings = optionsHydrated ? layout.drawings.filter(item => item.tool !== 'polyline_price' || activePolylineIds.has(item.id)) : layout.drawings;
   const hasPlottedExpiry = (timestamp: number) => activeOptionPoints.some(point => point.contracts.some(contract => contractExpiration(contract) === timestamp));
   const removePlottedContracts = (matches: (contract: OptionPoint['contracts'][number]) => boolean) => {
     const removedPointIds = new Set(optionPoints
@@ -754,6 +773,7 @@ export default function App() {
           const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
           return <details key={date} open={openExpiry === date} className="expiry-tab expiry-tab-menu" onToggle={event => { const details = event.currentTarget; if (details.open) { details.parentElement?.querySelectorAll('details[open]').forEach(other => { if (other instanceof window.HTMLDetailsElement && other !== details) other.open = false; }); setOpenExpiry(date); } else setOpenExpiry(current => current === date ? null : current); }}>
             <summary className={plotted ? 'expiry-has-plotted' : undefined} onClick={event => { const menu = event.currentTarget.parentElement?.querySelector('.strike-menu'); if (menu instanceof window.HTMLElement) positionStrikeMenu(menu, event.currentTarget); if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>
+              {plotted && <span className="expiry-eye-preview" aria-label="Prévia visual do olho"><svg className="expiry-eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg><svg className="expiry-eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10c2 3 5 5 9 5s7-2 9-5M6 14l-1.5 2M12 15v2.5M18 14l1.5 2"/></svg></span>}
               {label}{plotted && <><span className="expiry-plotted-dot" aria-hidden="true" /><button type="button" className="expiry-plotted-remove" aria-label={`Remover contratos plotados de ${label}`} title={`Remover contratos plotados de ${label}`} onPointerDown={event => event.stopPropagation()} onClick={event => { event.preventDefault(); event.stopPropagation(); removePlottedExpiry(timestamp); }}>×</button></>}
             </summary>
             <div ref={element => { const summary = element?.parentElement?.querySelector(':scope > summary'); if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
@@ -856,7 +876,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={activeOptionPoints} onOptionPoint={addOptionPoint} onPolylineCards={addOptionPoints} onMovePolylineCards={movePolylineCards} onMoveOptionPoint={moveOptionPoint} onMoveOptionBox={(id, boxOffset) => setOptionPoints(points => points.map(point => point.id === id ? { ...point, boxOffset } : point))} savedCanvasViews={layout.canvas_views} canvasViewsReady={layoutLoaded} onCanvasViewsChange={canvas_views => updateLayout(current => JSON.stringify(current.canvas_views ?? {}) === JSON.stringify(canvas_views) ? {} : { canvas_views })} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={activeOptionPoints} onOptionPoint={addOptionPoint} onPolylineCards={(points, drawingId) => { addPolylineToPlotSet(drawingId); addOptionPoints(points); }} onMovePolylineCards={movePolylineCards} onMoveOptionPoint={moveOptionPoint} onMoveOptionBox={(id, boxOffset) => setOptionPoints(points => points.map(point => point.id === id ? { ...point, boxOffset } : point))} savedCanvasViews={layout.canvas_views} canvasViewsReady={layoutLoaded} onCanvasViewsChange={canvas_views => updateLayout(current => JSON.stringify(current.canvas_views ?? {}) === JSON.stringify(canvas_views) ? {} : { canvas_views })} selectedId={selectedId} selectedDrawingIds={selectedDrawingIds} onSelect={selectItem} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={activeDrawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>
