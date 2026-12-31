@@ -1,0 +1,129 @@
+PLANO CARD FUTURO PASSADO
+Consolidação funcional das ideias discutidas
+
+1. OBJETIVO E ESCOPO
+
+Criar, no Lab, a base conceitual de um card de opções que nasce como projeção futura e, ao fim do ciclo do contrato, se torna um registro passado, fixo e ancorado no tempo. Este documento descreve o comportamento pretendido; não afirma que as funcionalidades abaixo já estejam implementadas.
+
+O card permite ao usuário acompanhar uma operação que ele realiza manualmente na Deribit, avaliando custo, resultado, extremos e proximidade da projeção. O Optimo espelha as informações fornecidas pelo usuário e acompanha os dados necessários: não envia nem executa ordens na Deribit.
+
+O card futuro é uma cópia independente do card original do Lab e do card de produção. Sua evolução não deve alterar o comportamento dos demais. O desenho e os valores apresentados são exemplos, não instruções de negociação nem dados reais.
+
+2. ESTRUTURA VISUAL E EXPANSÃO
+
+O card apresenta, em cada linha principal, quatro colunas:
+  1. Tipo da opção: C para Call ou P para Put, com letra simples e legível.
+  2. Data de vencimento do contrato.
+  3. Preço de strike.
+  4. Valor projetado da opção, com indicação visual de direção quando aplicável.
+
+Cada linha deve conter suas próprias informações; a data não ocupa uma linha separada. No desenho, a primeira linha é uma Call, a segunda é uma Put e a terceira é outra Put. As duas primeiras são exemplos; a terceira ilustra uma linha selecionada e expandida. Elas não são limitações para os tipos ou quantidades de linhas reais.
+
+Ao selecionar uma linha, suas funções adicionais aparecem abaixo dela. A expansão é progressiva conforme o usuário avança nas ações. O desenho contém:
+  Linha 1: Call de exemplo.
+  Linha 2: Put de exemplo.
+  Linha 3: Put selecionada, que pode ser expandida.
+  Linha 4: + | USD | PORÇÃO | VALOR.
+  Linha 5: ✓ | PNL | % | TEMPO.
+  Linha 6: X | VMAX | VMIN | APROXIMAÇÃO.
+  Linha 7: reservada, sem função definida por enquanto.
+
+A posição exata e o comportamento de abertura das linhas ainda deverão ser detalhados antes da implementação; não se deve inventar funções para a linha reservada.
+
+3. ESTADOS DO CARD
+
+3.1. Futuro
+
+O card é inicialmente lançado como projeção futura. Enquanto o ciclo acompanhado do contrato estiver ativo, os dados de mercado e as métricas de acompanhamento são dinâmicos. A projeção representa a estimativa do valor da opção para um cenário de preço e tempo; não é garantia de que o mercado atingirá esse resultado.
+
+3.2. Passado
+
+Ao fim do ciclo do contrato, o card passa a ser um registro passado, fixo e ancorado no tempo. Os dados finais e a identidade temporal do registro devem permanecer preservados para consulta e análise, inclusive quando o contrato terminar sem valor ou com resultado zero, quando aplicável.
+
+Fechar manualmente a operação do usuário e chegar ao vencimento do contrato são eventos distintos. O primeiro fixa o resultado realizado da operação; não encerra por si só o acompanhamento do contrato. O contrato continua sendo monitorado até o fim de seu ciclo, mesmo após a saída manual.
+
+4. LINHA 4: ADICIONAR E INICIAR ACOMPANHAMENTO
+
+A linha de adição permite ao usuário informar a porção (quantidade) e o valor unitário que deseja pagar. O valor inserido pode ser igual ou inferior ao valor sugerido; cabe ao usuário defini-lo. Antes da confirmação, a interface fornece uma estimativa do custo em dólares, considerando quantidade, preço, unidade e conversão aplicáveis.
+
+Ao confirmar a adição, o usuário registra no Optimo as informações referentes à operação que está conduzindo manualmente na Deribit e inicia o acompanhamento. É necessário preservar separadamente intenção, confirmação de entrada e preço efetivamente informado pelo usuário, quando forem diferentes; a forma exata de interação para cada etapa ainda precisa ser definida.
+
+Dados originais a preservar como referência fixa após a ativação:
+  - Porção ou quantidade inicial.
+  - Preço unitário de entrada confirmado.
+  - Valor original equivalente em USD no momento da ativação, com a referência de conversão aplicável.
+  - Identidade do contrato e referência temporal do início do acompanhamento.
+
+O usuário pode consultar esses dados sem que sejam substituídos pelo valor corrente ou pelo valor final. O custo inicial em USD e a porção são fixos; o valor vigente exibido no campo de valor varia enquanto o contrato está ativo. O preço projetado, o preço de entrada confirmado, o preço de mercado vigente e o valor final são conceitos distintos e precisam ser mantidos separadamente.
+
+5. LINHA 5: FECHAMENTO, RESULTADO E TEMPO
+
+5.1. Botão ✓: fechamento manual
+
+Quando o usuário encerra sua operação na Deribit, ele pode informar no Optimo o valor efetivamente obtido e confirmar pelo botão ✓. Essa confirmação registra o fechamento da operação, seu resultado realizado, a variação correspondente e o evento no histórico ou log.
+
+A operação do usuário passa a ter um resultado realizado fixo. O acompanhamento do contrato continua até seu vencimento, permitindo comparar a saída do usuário com a evolução posterior. Fechar a operação não apaga o card nem impede o acompanhamento dos extremos ou do alvo.
+
+Também pode não haver fechamento manual informado: nesse caso, o acompanhamento segue até o encerramento do contrato e o registro final disponível é preservado. Como indicar um resultado não confirmado ou não disponível ainda precisa ser definido.
+
+5.2. PNL em USD
+
+Enquanto a operação e o contrato estiverem ativos, o PNL acompanha dinamicamente a variação da posição em relação ao custo de entrada. Quando o usuário confirmar o fechamento manual, o PNL realizado da operação fica fixo; as métricas de acompanhamento do contrato continuam vivas até o fim. Ao vencer o contrato, os últimos dados de acompanhamento ficam fixos.
+
+O resultado pode ser positivo, negativo ou zero. Deve ser possível distinguir o PNL realizado informado na saída do usuário de eventual resultado ou referência final do contrato. A fonte, as unidades, a conversão em USD e o tratamento de custos e taxas ainda precisam ser definidos.
+
+5.3. Variação percentual
+
+Enquanto a posição estiver ativa, a variação percentual acompanha dinamicamente o resultado em relação ao valor original investido. Ao confirmar a saída, registra-se a variação realizada; o encerramento do contrato fixa as métricas finais de acompanhamento. A referência inicial não deve ser sobrescrita.
+
+Exemplo apenas para esclarecer a terminologia: com custo inicial de US$ 70 e valor atual total de US$ 322, o ganho é US$ 252 e a variação é 360%. Se US$ 322 representar lucro, e não valor total, a variação sobre US$ 70 é 460%. Os números manuscritos eram ilustrativos; não definem a fórmula final nem consideram custos e taxas.
+
+5.4. Tempo até o alvo
+
+O tempo representa quanto demorou para atingir o valor projetado. O acompanhamento deve registrar quando o alvo for alcançado e preservar esse evento mesmo se o preço posteriormente se afastar. A referência inicial da contagem, a precisão do horário e a representação de um alvo não atingido ainda precisam ser definidas. A possibilidade de usar texto minimalista ou um ícone permanece uma decisão de interface.
+
+6. LINHA 6: ARQUIVAMENTO, EXTREMOS E APROXIMAÇÃO
+
+6.1. X: arquivar, nunca apagar
+
+O X oculta e arquiva o registro de maneira não destrutiva; não exclui o card nem seus dados. Os registros passados são fixos e não podem ser deletados. A recuperação ou desarquivamento deverá ser possível em uma etapa futura; não se está definindo agora a interface desse recurso. É necessário definir se um registro arquivado antes do vencimento continua sendo monitorado em segundo plano.
+
+6.2. Vmax e Vmin
+
+Vmax é o maior valor observado e Vmin é o menor valor observado desde que o usuário iniciou o acompanhamento da operação no Optimo. Valores anteriores à entrada não integram essa medição. Ambos se atualizam dinamicamente enquanto o contrato está ativo e são preservados ao fim do ciclo.
+
+O acompanhamento dos extremos continua mesmo após o fechamento manual da operação do usuário, até o vencimento do contrato. Esses extremos servem para avaliar o potencial de lucro e risco observado durante o período acompanhado; não devem ser descritos como extremos de toda a vida do contrato quando o monitoramento começou depois.
+
+É necessário definir a fonte do preço, a frequência de coleta e o tratamento de intervalos sem dados, pois os extremos dependem das observações disponíveis.
+
+6.3. Taxa de aproximação
+
+A taxa mede, em uma escala de 0% a 100%, a proximidade entre o valor observado da opção e o valor projetado como alvo. Ela pode variar enquanto o contrato está ativo e seu resultado final fica registrado ao fim do ciclo.
+
+Atingir o alvo em qualquer momento deve ser reconhecido como acerto, ainda que o valor se afaste depois. Portanto, a proximidade corrente, o melhor resultado observado e o evento de atingimento precisam ser diferenciados conforme a definição final da métrica. A fórmula, a normalização, os casos de preço inicial igual ao alvo, dados ausentes e o tratamento de ultrapassagem ainda não foram definidos.
+
+7. DADOS VIVOS E DADOS FIXOS
+
+  - Entrada: quantidade, preço de entrada confirmado e custo original em USD são fixos desde a ativação.
+  - Operação: PNL e percentual são dinâmicos enquanto a posição estiver aberta; a confirmação da saída fixa seu resultado realizado.
+  - Contrato: valor vigente, extremos e aproximação continuam sendo acompanhados até o fim do contrato, inclusive após a saída manual; no passado, suas referências finais ficam fixas.
+  - Alvo: preservar o evento de atingimento e o tempo correspondente, se ocorrer.
+  - Histórico: manter separados os registros originais, o fechamento manual, quando houver, e o encerramento do contrato, com seus respectivos momentos e valores.
+
+Uma visualização deve distinguir o que é dado corrente do contrato, resultado realizado da operação ou resultado final registrado. Não substituir dados originais por valores atuais ou finais.
+
+8. PONTOS EM ABERTO ANTES DE IMPLEMENTAR
+
+  - Fórmula de aproximação e apresentação da proximidade corrente, melhor aproximação e atingimento do alvo.
+  - Marco inicial da contagem do tempo e exibição quando o alvo não for atingido.
+  - Fontes, frequência, moeda e unidade dos preços; conversão para USD e referência temporal usada.
+  - Tratamento de custos, taxas, resultados parciais e dados ausentes; não presumir comportamento para esses casos.
+  - Diferença entre intenção de compra, confirmação de entrada e confirmação de saída, incluindo o que cada ação registra.
+  - Fonte e tratamento do valor final no vencimento e distinção entre preço de mercado, liquidação e resultado efetivamente informado pelo usuário.
+  - Tratamento de lacunas de coleta, precisão dos extremos e indicação da cobertura disponível.
+  - Comportamento do acompanhamento enquanto o registro estiver arquivado e fluxo futuro de recuperação.
+  - Regras exatas de expansão progressiva e apresentação separada de projeção, entrada, preço vigente e preço final.
+
+9. LIMITES DESTA CONSOLIDAÇÃO
+
+Este documento consolida a conversa e é uma especificação funcional inicial. Não é um plano técnico de implementação validado contra todas as fontes de dados, dependências e fluxos do projeto. Nenhuma das funções futuras descritas deve ser considerada implementada apenas pela existência deste arquivo.
