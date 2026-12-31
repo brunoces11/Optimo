@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { ColorType, createChart, CrosshairMode, LineSeries, type UTCTimestamp } from 'lightweight-charts';
 import './lab.css';
 
 const rows = [
@@ -15,21 +17,149 @@ const futureRows = [
 ];
 
 export default function Lab() {
+  const chartElement = useRef<HTMLDivElement>(null);
+  const cardLayer = useRef<HTMLDivElement>(null);
+  const cardDrag = useRef<{ id: string; pointer: number; x: number; y: number; left: number; top: number } | null>(null);
+  const offsets = useRef<Record<string, { x: number; y: number }>>({ original: { x: -190, y: -80 }, future: { x: 25, y: -80 } });
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    const element = chartElement.current;
+    const layer = cardLayer.current;
+    if (!element || !layer) return;
+    const chart = createChart(element, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: '#0c1016' }, textColor: '#8e9aaa', attributionLogo: false },
+      grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
+      rightPriceScale: { borderColor: '#26303d' },
+      timeScale: { borderColor: '#26303d', timeVisible: true },
+      crosshair: { mode: CrosshairMode.Normal },
+      localization: { locale: 'pt-BR', priceFormatter: (price: number) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(price) },
+    });
+    // A transparent reference provides coordinates and scales, without plotting prices.
+    const reference = chart.addSeries(LineSeries, { color: 'transparent', lineVisible: false, lastValueVisible: false, priceLineVisible: false });
+    const start = Math.floor(Date.now() / 3600000) * 3600 - 1000 * 3600;
+    reference.setData(Array.from({ length: 2001 }, (_, index) => ({ time: (start + index * 3600) as UTCTimestamp, value: 40000 })));
+    chart.timeScale().setVisibleLogicalRange({ from: 960, to: 1040 });
+    const priceScale = chart.priceScale('right');
+    priceScale.setAutoScale(false);
+    priceScale.setVisibleRange({ from: 30000, to: 50000 });
+
+    let frame = 0;
+    const render = () => {
+      const x = chart.timeScale().logicalToCoordinate(1000 as import('lightweight-charts').Logical);
+      const y = reference.priceToCoordinate(40000);
+      const pane = chart.paneSize();
+      layer.style.width = `${pane.width}px`;
+      layer.style.height = `${pane.height}px`;
+      for (const id of ['original', 'future']) {
+        const card = layer.querySelector<HTMLElement>(`[data-lab-card="${id}"]`);
+        if (!card) continue;
+        card.style.visibility = x === null || y === null ? 'hidden' : 'visible';
+        if (x !== null && y !== null) { card.style.left = `${x + offsets.current[id].x}px`; card.style.top = `${y + offsets.current[id].y}px`; }
+      }
+      frame = window.requestAnimationFrame(render);
+    };
+    frame = window.requestAnimationFrame(render);
+
+    let space = false;
+    let pan: { pointer: number; x: number; y: number; width: number; height: number; time: { from: number; to: number }; price: { from: number; to: number } } | null = null;
+    let alt: { pointer: number; x: number; width: number; spacing: number } | null = null;
+    const down = (event: PointerEvent) => {
+      if (document.body.classList.contains('target-mode-enabled') || !(event.target instanceof HTMLCanvasElement)) return;
+      const bounds = element.getBoundingClientRect(), pane = chart.paneSize();
+      const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+      if (x < 0 || x >= pane.width || y < 0 || y >= pane.height) return;
+      if (event.button === 0 && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        alt = { pointer: event.pointerId, x, width: pane.width, spacing: chart.timeScale().options().barSpacing };
+      } else if (event.button === 2 || (event.button === 0 && space)) {
+        const time = chart.timeScale().getVisibleLogicalRange(), price = priceScale.getVisibleRange();
+        if (!time || !price) return;
+        pan = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width: pane.width, height: pane.height, time, price };
+      } else return;
+      event.preventDefault(); event.stopImmediatePropagation(); element.setPointerCapture(event.pointerId);
+    };
+    const move = (event: PointerEvent) => {
+      if (alt?.pointer === event.pointerId) {
+        if (!event.altKey || !(event.buttons & 1)) { alt = null; return; }
+        const x = Math.max(0, Math.min(alt.width, event.clientX - element.getBoundingClientRect().left));
+        const distance = alt.width - alt.x;
+        if (distance > 0) chart.timeScale().applyOptions({ barSpacing: alt.spacing * Math.max(1, alt.width - x) / distance });
+        event.preventDefault(); event.stopImmediatePropagation();
+      } else if (pan?.pointer === event.pointerId) {
+        const dx = (event.clientX - pan.x) * (pan.time.to - pan.time.from) / pan.width;
+        const dy = (event.clientY - pan.y) * (pan.price.to - pan.price.from) / pan.height;
+        chart.timeScale().setVisibleLogicalRange({ from: pan.time.from - dx, to: pan.time.to - dx });
+        priceScale.setVisibleRange({ from: pan.price.from + dy, to: pan.price.to + dy });
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    };
+    const end = (event: PointerEvent) => { if (pan?.pointer === event.pointerId || alt?.pointer === event.pointerId) { pan = null; alt = null; if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId); event.stopImmediatePropagation(); } };
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return;
+      if (event.target instanceof Element && event.target.closest('[data-lab-card]')) {
+        const time = chart.timeScale().getVisibleLogicalRange();
+        const logical = chart.timeScale().coordinateToLogical(event.clientX - element.getBoundingClientRect().left);
+        if (time) {
+          const anchor = logical ?? (time.from + time.to) / 2;
+          const factor = Math.exp(Math.max(-100, Math.min(100, event.deltaY)) * 0.001);
+          chart.timeScale().setVisibleLogicalRange({ from: anchor + (time.from - anchor) * factor, to: anchor + (time.to - anchor) * factor });
+          event.preventDefault();
+        }
+      }
+      const range = priceScale.getVisibleRange();
+      if (!range) return;
+      const anchor = reference.coordinateToPrice(event.clientY - element.getBoundingClientRect().top) ?? (range.from + range.to) / 2;
+      const factor = Math.exp(Math.max(-100, Math.min(100, event.deltaY)) * 0.001);
+      priceScale.setAutoScale(false);
+      priceScale.setVisibleRange({ from: anchor + (range.from - anchor) * factor, to: anchor + (range.to - anchor) * factor });
+    };
+    const keyDown = (event: KeyboardEvent) => { if (event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]'))) { space = true; event.preventDefault(); } };
+    const keyUp = (event: KeyboardEvent) => { if (event.code === 'Space') space = false; if (event.key === 'Alt') alt = null; };
+    const blur = () => { space = false; pan = null; alt = null; };
+    const context = (event: MouseEvent) => event.preventDefault();
+    element.addEventListener('pointerdown', down, true); element.addEventListener('pointermove', move, true);
+    element.addEventListener('pointerup', end, true); element.addEventListener('pointercancel', end, true);
+    element.parentElement?.addEventListener('wheel', wheel, { passive: false }); element.addEventListener('contextmenu', context);
+    window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp); window.addEventListener('blur', blur);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      element.removeEventListener('pointerdown', down, true); element.removeEventListener('pointermove', move, true);
+      element.removeEventListener('pointerup', end, true); element.removeEventListener('pointercancel', end, true);
+      element.parentElement?.removeEventListener('wheel', wheel); element.removeEventListener('contextmenu', context);
+      window.removeEventListener('keydown', keyDown); window.removeEventListener('keyup', keyUp); window.removeEventListener('blur', blur);
+      chart.remove();
+    };
+  }, []);
+
+  const startCard = (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
+    if (event.button !== 0 || document.body.classList.contains('target-mode-enabled')) return;
+    setSelected(id);
+    const offset = offsets.current[id];
+    cardDrag.current = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY, left: offset.x, top: offset.y };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveCard = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = cardDrag.current;
+    if (drag?.pointer === event.pointerId) offsets.current[drag.id] = { x: drag.left + event.clientX - drag.x, y: drag.top + event.clientY - drag.y };
+  };
+  const endCard = (event: ReactPointerEvent<HTMLDivElement>) => { if (cardDrag.current?.pointer === event.pointerId) cardDrag.current = null; };
+  const cardHandlers = (id: string) => ({ onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => startCard(event, id), onPointerMove: moveCard, onPointerUp: endCard, onPointerCancel: endCard });
+
   return <main className="lab">
     <header className="lab-header"><strong>OPTIMO</strong><span>Lab</span><span className="lab-caption">Prévia visual · dados ilustrativos</span></header>
     <div className="lab-workspace">
       <aside className="lab-toolbar" aria-label="Períodos ilustrativos"><span>15m</span><span>30m</span><span>1h</span><span>2h</span><span>4h</span><span>8h</span><span>12h</span><span>1d</span><span>1w</span></aside>
       <section className="lab-chart" aria-label="Canvas de preços ilustrativo">
         <div className="lab-chart-title">BTC perpetual <span>· 1h</span></div>
-        <svg className="lab-candles" viewBox="0 0 1200 600" preserveAspectRatio="none" aria-hidden="true">
-          <g stroke="#40d693" fill="#40d693"><path d="M65 440V350 M145 405V300 M225 375V270 M385 380V280 M465 340V230 M625 315V210 M705 275V170 M865 270V160 M945 230V130 M1105 210V95"/><path d="M56 375h18v40H56z M136 320h18v55h-18z M216 285h18v60h-18z M376 300h18v55h-18z M456 245h18v65h-18z M616 225h18v65h-18z M696 185h18v65h-18z M856 175h18v65h-18z M936 145h18v55h-18z M1096 110h18v65h-18z"/></g>
-          <g stroke="#ef5350" fill="#ef5350"><path d="M305 285V390 M545 240V335 M785 180V285 M1025 140V245"/><path d="M296 305h18v55h-18z M536 255h18v55h-18z M776 195h18v60h-18z M1016 155h18v60h-18z"/></g>
-        </svg>
-        <div className="lab-option-card" aria-label="Card de opções do Lab">
+        <div className="lab-chart-surface" ref={chartElement} />
+        <div className="lab-card-layer" ref={cardLayer}>
+        <div className={`lab-option-card${selected === 'original' ? ' selected' : ''}`} data-lab-card="original" aria-label="Card de opções do Lab" {...cardHandlers('original')}>
           <table><tbody><tr><th colSpan={3}>Venc. 29/01/2027</th></tr>{rows.map(([strike, value]) => <tr key={strike}><td>P</td><td>{strike}</td><td className="lab-card-up">▲ {value}</td></tr>)}</tbody></table>
         </div>
-        <div className="lab-future-card" aria-label="Card futuro de opções do Lab">
+        <div className={`lab-future-card${selected === 'future' ? ' selected' : ''}`} data-lab-card="future" aria-label="Card futuro de opções do Lab" {...cardHandlers('future')}>
           <table aria-label="Opções com vencimento e valor projetado"><tbody>{futureRows.map(({ type, expiry, strike, value }) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
+        </div>
         </div>
       </section>
     </div>

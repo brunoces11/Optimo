@@ -6,11 +6,11 @@
 .lab-workspace { display: flex; flex: 1; min-height: 0; }
 .lab-toolbar { display: flex; flex: 0 0 32px; flex-direction: column; align-items: center; gap: 10px; padding-top: 10px; border-right: 1px solid #202a36; color: #7e8b9b; font-size: 11px; }
 .lab-chart { position: relative; flex: 1; min-width: 0; overflow: hidden; background: repeating-linear-gradient(to right, transparent 0 119px, #17212a 120px), repeating-linear-gradient(to bottom, transparent 0 79px, #17212a 80px); }
-.lab-chart-title { position: absolute; top: 10px; left: 12px; color: #aebac9; font-size: 12px; }
+.lab-chart-title { pointer-events: none; z-index: 1; position: absolute; top: 10px; left: 12px; color: #aebac9; font-size: 12px; }
 .lab-chart-title span { color: #718094; }
-.lab-candles { position: absolute; inset: 8% 4%; width: 92%; height: 80%; opacity: .7; }
-.lab-candles path { vector-effect: non-scaling-stroke; }
-.lab-option-card { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.lab-chart-surface { position: absolute; inset: 0; }
+.lab-card-layer { position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none; }
+.lab-option-card { position: absolute; visibility: hidden; pointer-events: auto; touch-action: none; cursor: grab; border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .lab-option-card table { border-collapse: collapse; }
 .lab-option-card th { padding: 2px 8px; color: #17212e; background: #c8d7e8; font-size: 11px; line-height: 1.25; text-align: left; }
 .lab-option-card td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
@@ -18,10 +18,13 @@
 .lab-option-card tr:last-child td { border-bottom: 0; }
 .lab-option-card .lab-card-up { color: #40d693; }
 
-.lab-future-card { position: absolute; top: 50%; left: calc(50% + 110px); transform: translateY(-50%); border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.lab-future-card { position: absolute; visibility: hidden; pointer-events: auto; touch-action: none; cursor: grab; border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .lab-future-card table { border-collapse: collapse; }
 .lab-future-card td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
 .lab-future-card td:last-child { border-right: 0; }
 .lab-future-card tr:last-child td { border-bottom: 0; }
 .lab-future-card .lab-future-type { font-weight: 700; }
 .lab-future-card .lab-future-up { color: #40d693; }
+
+.lab-option-card.selected, .lab-future-card.selected { border-color: #ffd54f; }
+.lab-option-card:active, .lab-future-card:active { cursor: grabbing; }
