@@ -1,0 +1,196 @@
+IDENTIDADE OPTIMO
+Ontologia inicial para a leitura de candles e o estudo de padrões
+Atualização: 31/12/2026
+
+1. FINALIDADE E CONVENÇÃO DE USO
+
+Este arquivo reúne as entidades, os significados e as convenções que estamos
+construindo para analisar o gráfico do Optimo. Pedidos como "botar na identidade",
+"colocar na identidade" ou "adicionar à identidade" referem-se a atualizar este
+arquivo: identidade Optimo.txt, na raiz do projeto.
+
+Entidade é uma unidade do movimento que podemos descrever e medir. Padrão é uma
+combinação ou sequência de entidades e características que procuramos comparar
+entre ocorrências. Uma entidade pode existir sem reproduzir todo o padrão.
+Registrar entidades e padrões separadamente, preservando exemplos, diferenças
+e resultados que contrariem uma hipótese.
+
+Esta primeira versão é descritiva. Não implementa um detector, não define sinal
+de operação e não substitui as regras de outros módulos do projeto.
+
+2. MATRIZ TEMPORAL
+
+Matriz principal do estudo de padrões do Optimo: candles de 2 horas (2H).
+Escala deste exemplo de agulhada e reflexo: candles de 1 hora (1H).
+
+A descrição inicial do usuário mencionou 2H, mas foi corrigida no mesmo pedido:
+a contagem dos cinco candles de agulhada e dos quatro posteriores é feita em 1H.
+Cinco candles de 1H representam cinco horas; não dez horas.
+
+Identificar os padrões na matriz principal de 2H e, quando solicitado, expandir
+a análise para 1H ou outras escalas. Neste setor, trabalhar por enquanto apenas
+com 2H e 1H. Cada ocorrência deve informar sua escala e seus horários reais.
+Não transportar contagens, limiares ou durações automaticamente entre escalas.
+A repetição em qualquer escala é uma hipótese de trabalho a verificar.
+
+Fonte dos exemplos: Deribit, instrumento BTC-PERPETUAL. Não misturar instrumentos
+ou corretoras na comparação sem identificar a mudança. A função pagina_atual,
+em tempo_real.py, consulta os candles de 1H e 2H usados pela aplicação.
+
+Registrar timestamps em UTC e informar o equivalente de Brasília quando útil.
+Os horários dos exemplos abaixo indicam a ABERTURA do candle. Em 1H, ele fecha
+uma hora depois. Brasília corresponde a UTC menos três horas nestas datas.
+Usar candles fechados; identificar expressamente qualquer candle ainda aberto.
+
+3. ENTIDADE: AGULHADA
+
+Movimento direcional concentrado em uma sequência de candles, com deslocamento
+relevante do preço em relação ao contexto anterior. Pode ocupar vários candles;
+o nome não exige um candle isolado ou apenas um pavio. O exemplo atual é de alta.
+A versão de baixa pode ser estudada depois, com a direção devidamente invertida.
+
+Elementos a observar:
+- Início, preço-base, direção, extremo, duração e quantidade de candles.
+- Preparação, aceleração, trecho de maior deslocamento e desaceleração.
+- Deslocamento dos fechamentos, amplitude dos candles, tamanho dos corpos,
+  pavios e volume negociado ao longo do movimento.
+- Relação com o contexto e com um eventual alerta de volume anterior. O alerta
+  anterior e a agulhada são momentos distintos; não usar um como sinônimo do outro.
+
+A analogia "ease in / ease out" descreve a evolução da velocidade do movimento.
+Não exigir aceleração uniforme nem que todos os candles tenham a mesma cor.
+Medir velocidade como deslocamento por unidade de tempo e aceleração como
+mudança dessa velocidade, usando uma convenção fixa. Medidas por fechamento
+são aproximações na escala do candle; OHLC não fornece toda a trajetória interna.
+
+Para estes exemplos, o preço-base é a abertura do primeiro candle do recorte.
+A amplitude da agulhada de alta é a máxima do recorte menos esse preço-base.
+Os limites dos recortes são interpretações retrospectivas compatíveis com a
+descrição do usuário; ainda não constituem uma regra automática de segmentação.
+O pico observado não deve ser confundido com um topo definitivo do mercado.
+
+Cinco candles é uma característica destes recortes, não uma duração universal.
+O fim atribuído retrospectivamente deve ser distinguido do momento em que seria
+possível reconhecer esse fim usando apenas dados já disponíveis.
+
+4. ENTIDADE: REFLEXO DA AGULHADA
+
+Comportamento do preço e do volume imediatamente depois da agulhada. Sua janela
+inicial de observação compreende aproximadamente três a cinco candles posteriores;
+nos exemplos abaixo são comparados os quatro seguintes, na mesma escala de 1H.
+Uma extensão para o dia seguinte deve ser registrada como acompanhamento adicional,
+sem misturar sua duração com a janela inicial do reflexo.
+
+As duas formas descritas pelo usuário são:
+
+A) Agulhada seca, com devolução
+O preço alcança o extremo, forma pavio e recua rapidamente, devolvendo parte do
+deslocamento. Os candles posteriores mostram retorno para faixas inferiores,
+com oscilação maior do que na outra forma observada. Medir a devolução efetiva;
+não presumir que todo o movimento foi devolvido quando só o último corpo foi.
+
+B) Permanência no topo, ou "mão francesa"
+O preço sobe e os candles posteriores permanecem na faixa superior, com corpos
+menores, amplitude reduzida e possível escadinha de fechamentos. A agulhada é
+seguida por retenção de grande parte do deslocamento. Isso descreve o estado
+observado; a continuação, a lateralização ou a queda posterior ficam em aberto.
+
+Essas formas são classificações do reflexo, não previsões nem categorias
+necessariamente exaustivas. Registrar casos mistos ou ainda inconclusivos.
+Um episódio pode mudar de comportamento conforme novos candles fechem.
+
+5. MEDIDAS E LIMITES DE INTERPRETAÇÃO
+
+Retração da agulhada de alta, em porcentagem da amplitude:
+100 x (máxima da agulhada - preço observado) / (máxima - preço-base).
+Retenção da amplitude: 100 menos a retração. Informar se o preço observado é
+fechamento ou mínima; as duas medidas respondem a perguntas diferentes.
+Retração de 80% da amplitude não significa queda de 80% no preço do Bitcoin.
+O cálculo exige amplitude positiva. Valores acima de 100% ou negativos devem
+ser preservados, pois indicam perda da base ou superação do extremo original.
+
+No reflexo, registrar ainda:
+- Quantidade de candles, duração, faixa entre máxima e mínima, amplitude média
+  por candle e posição dos fechamentos dentro da amplitude original.
+- Volume por candle e média do volume na fase, comparados à agulhada e ao
+  contexto anterior. Identificar a referência de cada comparação.
+- Tempo até novo extremo, rompimento, retração ou estabilização, quando observados.
+
+Candles pequenos indicam menor amplitude naquela escala; não volatilidade zero.
+Menor volume não comprova ausência de compradores e vendedores. OHLCV não
+identifica participantes, robôs ou a causa do movimento. Distinguir interpretação
+visual, medida verificada e hipótese causal.
+
+Para futuras comparações entre épocas e escalas, registrar tanto as medidas
+originais quanto proporções de preço, amplitude, duração e volume. Os limiares
+para detectar ou classificar automaticamente ainda não foram definidos.
+
+6. EXEMPLOS DE REFERÊNCIA EM 1H
+
+Consulta realizada em 31/12/2026, aproximadamente 06:01 UTC.
+Último fechamento incluído no segundo exemplo: 31/12/2026 às 06:00 UTC.
+Fonte: pagina_atual('1H'), API pública Deribit, BTC-PERPETUAL; volume em BTC.
+As séries consultadas estavam ordenadas e contínuas em intervalos de uma hora.
+
+EXEMPLO A - AGULHADA SECA E REFLEXO COM DEVOLUÇÃO
+
+Agulhada: cinco candles abertos em 22/12/2026 às 18h, 19h, 20h, 21h e 22h UTC.
+Janela completa: 18h até 23h UTC. Preço-base: 45.018 USD.
+Máxima no quinto candle: 49.559 USD. Amplitude: 4.541 USD.
+Os dois primeiros candles preparam a subida; o maior avanço de fechamento
+ocorre no candle das 20h. O quinto alcança a máxima e deixa pavio superior.
+
+O sexto candle, aberto às 23h, fecha em 47.990,5 USD: devolve praticamente todo
+o corpo do quinto candle, cuja abertura foi 47.999,5 USD. Não devolve, nesse
+instante, toda a agulhada iniciada em 45.018 USD.
+
+Reflexo inicial: candles de 22/12 às 23h até 23/12 às 02h, inclusive.
+No fechamento do sexto candle: retração de 34,5% da amplitude original.
+No fechamento do quarto candle do reflexo: retração de 47,3%.
+Na mínima desses quatro candles: retração de 64,0%.
+Amplitude média por candle: 1.088,1 USD na agulhada e 767,5 USD no reflexo.
+
+Acompanhamento adicional: em 23/12 às 15h, a mínima de 46.067 USD corresponde
+a retração de 76,9% da amplitude original. Isso é compatível com a estimativa
+visual de aproximadamente 80% de devolução no dia seguinte, sob esta base.
+
+EXEMPLO B - AGULHADA E REFLEXO COM PERMANÊNCIA NA FAIXA SUPERIOR
+
+Agulhada: cinco candles abertos em 30/12/2026 às 21h, 22h e 23h e em 31/12
+às 00h e 01h UTC. Janela completa: 30/12 às 21h até 31/12 às 02h UTC.
+Preço-base: 48.242,5 USD. Máxima no quinto candle: 51.686,5 USD.
+Amplitude: 3.444 USD. O quinto candle fecha negativo, apesar de produzir a máxima;
+por isso a entidade não exige cinco candles positivos consecutivos.
+
+Reflexo inicial: quatro candles abertos em 31/12 às 02h, 03h, 04h e 05h UTC.
+Fechamentos: 50.978; 51.099; 51.322,5; 51.376,5 USD, formando uma escadinha.
+No último desses fechamentos, ficam retidos 91,0% da amplitude da agulhada.
+Na mínima desses quatro candles, a retração máxima é de 30,7% da amplitude.
+Amplitude média por candle: 988,8 USD na agulhada e 408,9 USD no reflexo,
+uma redução de aproximadamente 58,6% na amplitude média.
+
+Volume médio: 1.653,7 BTC por candle na agulhada e 1.400,0 BTC no reflexo,
+aproximadamente 15,3% menor. A sequência do reflexo é 1.344,7; 1.490,7;
+1.008,6; 1.756,2 BTC. A redução é da média da fase; não é contínua candle a candle.
+O desfecho posterior a esse recorte permanece não classificado nesta referência.
+
+7. RELAÇÕES E EVOLUÇÃO DA ONTOLOGIA
+
+Contexto e eventual alerta de volume -> agulhada -> reflexo da mesma agulhada.
+A seta representa ordem temporal, não causalidade comprovada.
+Uma agulhada e seu reflexo pertencem ao mesmo episódio. Observações de 1H e 2H
+do mesmo movimento são visões relacionadas, não repetições independentes.
+
+Separar o tempo de recorrência entre episódios do tempo de resposta dentro de
+um episódio. Não derivar uma periodicidade fixa dos dois alertas conhecidos.
+Para reconhecer candidatos, usar apenas informações disponíveis naquele momento.
+Classificações posteriores do reflexo não podem ser tratadas como conhecimento
+antecipado da direção do mercado.
+
+Novos exemplos e correções devem ampliar esta identidade preservando a distinção
+entre definição da entidade, características do padrão, escala temporal e
+evidência observada. As contagens e os percentuais acima são exemplos medidos,
+não condições obrigatórias para futuras ocorrências.
+
+Referência técnica dos dados:
+https://docs.deribit.com/api-reference/market-data/public-get_tradingview_chart_data
