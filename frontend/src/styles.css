@@ -41,6 +41,12 @@
 .plot-set-error { color: #ef8f8f; }
 .strike-menu { position: fixed; top: 32.4px; z-index: 10; display: flex; flex-direction: column; width: 440px; max-width: calc(100vw - 12px); height: auto; max-height: calc(100vh - 32.4px); max-height: calc(100dvh - 32.4px); overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
 .strike-menu-table { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.strike-menu-table { scrollbar-width: thin; scrollbar-color: #536273 transparent; }
+.strike-menu-table::-webkit-scrollbar { width: 12px; }
+.strike-menu-table::-webkit-scrollbar-track { background: transparent; }
+.strike-menu-table::-webkit-scrollbar-thumb { background: linear-gradient(to right, transparent 0 4px, #536273 4px 8px, transparent 8px); border-radius: 8px; }
+.strike-menu-table::-webkit-scrollbar-thumb:hover { background: linear-gradient(to right, transparent 0 3px, #75879a 3px 9px, transparent 9px); }
+.strike-menu-table::-webkit-scrollbar-corner { background: transparent; }
 .strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }
 .strike-menu th, .strike-menu td { height: 25px; padding: 2px 3px; border-bottom: 1px solid #263647; }
 .strike-menu th { color: #aebac9; font-weight: 600; }
