@@ -15,23 +15,21 @@ entre ocorrências. Uma entidade pode existir sem reproduzir todo o padrão.
 Registrar entidades e padrões separadamente, preservando exemplos, diferenças
 e resultados que contrariem uma hipótese.
 
-Esta primeira versão é descritiva. Não implementa um detector, não define sinal
-de operação e não substitui as regras de outros módulos do projeto.
+A ontologia é descritiva. O detector de amplitude fica em pesquisar_agulhadas.py;
+ele não define sinal de operação nem substitui regras de outros módulos.
 
 2. MATRIZ TEMPORAL
 
-Matriz principal do estudo de padrões do Optimo: candles de 2 horas (2H).
-Escala deste exemplo de agulhada e reflexo: candles de 1 hora (1H).
+Matriz principal deste estudo de agulhadas: candles de 1 hora (1H).
+A janela candidata pode durar de 1 a 8 candles de 1H. A escala complementar
+de 15 minutos (15M) conta destaques internos de cada hora. Uma ou mais
+ocorrências em 15M dentro da mesma hora contam como uma hora com atividade
+interna na visão por hora, mantendo-se também a contagem individual em 15M.
 
-A descrição inicial do usuário mencionou 2H, mas foi corrigida no mesmo pedido:
-a contagem dos cinco candles de agulhada e dos quatro posteriores é feita em 1H.
-Cinco candles de 1H representam cinco horas; não dez horas.
-
-Identificar os padrões na matriz principal de 2H e, quando solicitado, expandir
-a análise para 1H ou outras escalas. Neste setor, trabalhar por enquanto apenas
-com 2H e 1H. Cada ocorrência deve informar sua escala e seus horários reais.
 Não transportar contagens, limiares ou durações automaticamente entre escalas.
-A repetição em qualquer escala é uma hipótese de trabalho a verificar.
+Outros estudos do Optimo podem usar 2H; este detector de agulhadas usa 1H como
+matriz e 15M como contagem complementar. Cada ocorrência informa sua escala e
+seus horários reais. A repetição em outra escala precisa ser verificada.
 
 Fonte dos exemplos: Deribit, instrumento BTC-PERPETUAL. Não misturar instrumentos
 ou corretoras na comparação sem identificar a mudança. A função pagina_atual,
@@ -46,8 +44,8 @@ Usar candles fechados; identificar expressamente qualquer candle ainda aberto.
 
 Movimento direcional concentrado em uma sequência de candles, com deslocamento
 relevante do preço em relação ao contexto anterior. Pode ocupar vários candles;
-o nome não exige um candle isolado ou apenas um pavio. O exemplo atual é de alta.
-A versão de baixa pode ser estudada depois, com a direção devidamente invertida.
+o nome não exige um candle isolado ou apenas um pavio. O detector da seção 8
+mede amplitude sem filtrar alta ou baixa; os exemplos manuais são de alta.
 
 Elementos a observar:
 - Início, preço-base, direção, extremo, duração e quantidade de candles.
@@ -63,11 +61,11 @@ Medir velocidade como deslocamento por unidade de tempo e aceleração como
 mudança dessa velocidade, usando uma convenção fixa. Medidas por fechamento
 são aproximações na escala do candle; OHLC não fornece toda a trajetória interna.
 
-Para estes exemplos, o preço-base é a abertura do primeiro candle do recorte.
-A amplitude da agulhada de alta é a máxima do recorte menos esse preço-base.
-Os limites dos recortes são interpretações retrospectivas compatíveis com a
-descrição do usuário; ainda não constituem uma regra automática de segmentação.
-O pico observado não deve ser confundido com um topo definitivo do mercado.
+Nos exemplos históricos desta identidade, o preço-base foi a abertura do primeiro
+candle do recorte e a amplitude de alta foi medida até a máxima. O detector
+descritivo de amplitude usa máxima menos mínima da janela, sem exigir direção,
+cor dos candles, corpo cheio ou pavio específico. Os recortes manuais antigos
+continuam exemplos e não definem os limites automáticos das janelas de 1 a 8H.
 
 Cinco candles é uma característica destes recortes, não uma duração universal.
 O fim atribuído retrospectivamente deve ser distinguido do momento em que seria
@@ -122,8 +120,9 @@ identifica participantes, robôs ou a causa do movimento. Distinguir interpreta�
 visual, medida verificada e hipótese causal.
 
 Para futuras comparações entre épocas e escalas, registrar tanto as medidas
-originais quanto proporções de preço, amplitude, duração e volume. Os limiares
-para detectar ou classificar automaticamente ainda não foram definidos.
+originais quanto proporções de preço, amplitude, duração e volume. O limiar
+inicial do detector está na seção 8 e não deve ser transportado entre escalas
+sem definir uma referência própria.
 
 6. EXEMPLOS DE REFERÊNCIA EM 1H
 
@@ -194,3 +193,34 @@ não condições obrigatórias para futuras ocorrências.
 
 Referência técnica dos dados:
 https://docs.deribit.com/api-reference/market-data/public-get_tradingview_chart_data
+
+8. PROCEDIMENTO DO DETECTOR DESCRITIVO DE AMPLITUDE
+
+Instrumento e fonte: Deribit BTC-PERPETUAL. Escala principal: 1H. Escala
+complementar de detalhe: 15M. Somente candles fechados entram na pesquisa.
+
+Para uma janela, amplitude percentual = 100 x (máxima - mínima) / fechamento
+do candle imediatamente anterior ao início. Em cada janela 1H de duração 1 a
+8 candles, comparar com as 480 janelas anteriores da mesma duração. Em 15M,
+comparar cada candle com os 1.920 candles anteriores de 15M. Usar média e
+desvio padrão populacional. Destaque inicial: z > 2, onde z = (amplitude atual
+- média histórica) / desvio padrão histórico. Referência incompleta ou desvio
+padrão zero significa indeterminado, nunca ausência de destaque.
+
+Contagens são separadas:
+- Cada candle 1H destacado conta uma vez na lista individual.
+- Janelas destacadas de 1 a 8H são candidatas a movimentos. Ordenar por maior
+  z, maior amplitude percentual, menor duração e início mais antigo. Selecionar
+  candidatas sem candles compartilhados; vincular cada sobreposta à primeira
+  representante que a sobrepôs nesta ordem. Preservar a lista completa.
+- Cada candle 15M destacado conta como uma ocorrência interna. Para a visão por
+  hora, qualquer quantidade de 1 a 4 ocorrências equivale a uma hora com
+  atividade interna. Apresentar também a contagem exata de ocorrências 15M.
+  Essa escala não revela oscilações menores que 15 minutos.
+
+O desempate e as representantes são retrospectivos, pois usam candidatas da
+janela completa. Não os apresentar como sinal em tempo real. Volume é contexto:
+registrar picos acima de duas vezes a média dos 20 candles 1H anteriores nos
+quatro candles anteriores e posteriores ao movimento, sem filtrar a detecção.
+O reflexo descritivo observa os quatro candles 1H seguintes; não atribui direção
+prevista nem converte amplitude em lucro negociável.
