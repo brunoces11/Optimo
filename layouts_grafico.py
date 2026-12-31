@@ -30,6 +30,7 @@ class Drawing(BaseModel):
     opacity: int = Field(default=100, ge=0, le=100)
     line_width: Literal[0.5, 1, 2, 3, 4, 5, 6] = 1
     line_style: Literal['solid', 'dashed', 'dotted', 'long-dashed'] = 'solid'
+    fibonacci_label_align: Literal['left', 'right'] = 'left'
 
     @model_validator(mode='after')
     def validate_polyline(self):

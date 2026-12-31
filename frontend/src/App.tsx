@@ -31,6 +31,7 @@ const clipboardDrawing = (value: unknown): Drawing | null => {
     || typeof row.opacity !== 'number' || !Number.isInteger(row.opacity) || row.opacity < 0 || row.opacity > 100
     || typeof row.line_width !== 'number' || ![0.5, 1, 2, 3, 4, 5, 6].includes(row.line_width)
     || !['solid', 'dashed', 'dotted', 'long-dashed'].includes(String(row.line_style))) return null;
+  if (row.fibonacci_label_align !== undefined && row.fibonacci_label_align !== 'left' && row.fibonacci_label_align !== 'right') return null;
   const points = row.points;
   if (points != null && (!Array.isArray(points) || points.length < 2 || points.length > 1000 || !points.every(anchor))) return null;
   if (row.tool === 'polyline' || row.tool === 'polyline_price') {
@@ -39,7 +40,8 @@ const clipboardDrawing = (value: unknown): Drawing | null => {
   }
   return { id: crypto.randomUUID(), tool: row.tool as DrawingTool, first: { ...row.first }, second: { ...row.second },
     points: Array.isArray(points) ? points.map(point => ({ time: point.time, price: point.price })) : null,
-    color: row.color, opacity: row.opacity, line_width: row.line_width, line_style: row.line_style as Drawing['line_style'] };
+    color: row.color, opacity: row.opacity, line_width: row.line_width, line_style: row.line_style as Drawing['line_style'],
+    ...(row.fibonacci_label_align ? { fibonacci_label_align: row.fibonacci_label_align as 'left' | 'right' } : {}) };
 };
 const clipboardEditable = (target: EventTarget | null) => target instanceof window.Element
   && (Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) || (target instanceof window.HTMLElement && target.isContentEditable));
@@ -873,6 +875,7 @@ export default function App() {
             <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => { setLineMenuOpen(open => !open); setColorMenuOpen(false); }}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
             {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={commonStyle === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
           </div>
+          {selectedDrawings.some(item => item.tool === 'fibonacci') && (['left', 'right'] as const).map(align => <button key={align} type="button" className="fibonacci-align" aria-label={`Alinhar valores de Fibonacci à ${align === 'left' ? 'esquerda' : 'direita'}`} title={`Alinhar valores de Fibonacci à ${align === 'left' ? 'esquerda' : 'direita'}`} aria-pressed={selectedDrawings.filter(item => item.tool === 'fibonacci').every(item => (item.fibonacci_label_align ?? 'left') === align)} onClick={() => updateDrawings(drawings => drawings.map(item => selectedSet.has(item.id) && item.tool === 'fibonacci' ? { ...item, fibonacci_label_align: align } : item))}><svg viewBox="0 0 20 18" aria-hidden="true"><path d={align === 'left' ? 'M16 9H4m0 0 4-4M4 9l4 4' : 'M4 9h12m0 0-4-4m4 4-4 4'} /></svg></button>)}
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
