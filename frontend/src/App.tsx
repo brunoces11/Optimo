@@ -17,6 +17,32 @@ const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }
 ];
 const drawingColors = ['#ff0000', '#ff8000', '#ffff00', '#80ff00', '#00ff00', '#00ff80', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'];
 const grayColors = ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff'];
+const drawingClipboardKind = 'optimo-drawings-v1';
+const clipboardDrawing = (value: unknown): Drawing | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const anchor = (item: unknown): item is Drawing['first'] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const point = item as Record<string, unknown>;
+    return typeof point.time === 'number' && Number.isSafeInteger(point.time) && typeof point.price === 'number' && Number.isFinite(point.price) && point.price > 0;
+  };
+  if (!['trend', 'horizontal', 'rectangle', 'fibonacci', 'polyline', 'polyline_price'].includes(String(row.tool))
+    || !anchor(row.first) || !anchor(row.second) || typeof row.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(row.color)
+    || typeof row.opacity !== 'number' || !Number.isInteger(row.opacity) || row.opacity < 0 || row.opacity > 100
+    || typeof row.line_width !== 'number' || ![0.5, 1, 2, 3, 4, 5, 6].includes(row.line_width)
+    || !['solid', 'dashed', 'dotted', 'long-dashed'].includes(String(row.line_style))) return null;
+  const points = row.points;
+  if (points != null && (!Array.isArray(points) || points.length < 2 || points.length > 1000 || !points.every(anchor))) return null;
+  if (row.tool === 'polyline' || row.tool === 'polyline_price') {
+    if (!Array.isArray(points) || points[0].time !== row.first.time || points[0].price !== row.first.price
+      || points[points.length - 1].time !== row.second.time || points[points.length - 1].price !== row.second.price) return null;
+  }
+  return { id: crypto.randomUUID(), tool: row.tool as DrawingTool, first: { ...row.first }, second: { ...row.second },
+    points: Array.isArray(points) ? points.map(point => ({ time: point.time, price: point.price })) : null,
+    color: row.color, opacity: row.opacity, line_width: row.line_width, line_style: row.line_style as Drawing['line_style'] };
+};
+const clipboardEditable = (target: EventTarget | null) => target instanceof window.Element
+  && (Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) || (target instanceof window.HTMLElement && target.isContentEditable));
 const formatExpiry = (timestamp: number) => {
   const parts = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' }).formatToParts(new Date(timestamp));
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
@@ -132,6 +158,10 @@ function BitcoinQuote() {
 export default function App() {
   const [backtestOpen, setBacktestOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [monitorItem, setMonitorItem] = useState('');
+  const [monitorItems, setMonitorItems] = useState<{ id: string; name: string }[]>([]);
+  const monitorDialog = useRef<HTMLDialogElement>(null);
   const [chatResizing, setChatResizing] = useState(false);
   const [chatWidth, setChatWidth] = useState(() => {
     const min = Math.min(260, Math.max(180, window.innerWidth * 0.45));
@@ -384,6 +414,38 @@ export default function App() {
     setSelectedId(null);
     setSelectedDrawingIds([]);
   }, [selectedId, selectedDrawingIds, optionPoints, updateDrawings]);
+  useEffect(() => {
+    const blocked = (event: ClipboardEvent) => event.defaultPrevented || clipboardEditable(event.target) || backtestOpen
+      || document.body.classList.contains('target-mode-enabled') || Boolean(document.querySelector('dialog[open]'));
+    const copy = (event: ClipboardEvent) => {
+      if (blocked(event) || !event.clipboardData || !layout || !selectedDrawingIds.length || window.getSelection()?.toString()) return;
+      const selected = layout.drawings.filter(item => selectedDrawingIds.includes(item.id));
+      if (!selected.length) return;
+      event.clipboardData.setData('text/plain', JSON.stringify({ kind: drawingClipboardKind, drawings: selected }));
+      event.preventDefault();
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (blocked(event) || !event.clipboardData || !layout) return;
+      const text = event.clipboardData.getData('text/plain');
+      if (!text || text.length > 2_000_000) return;
+      try {
+        const value = JSON.parse(text);
+        if (value?.kind !== drawingClipboardKind || !Array.isArray(value.drawings) || !value.drawings.length || value.drawings.length + layout.drawings.length > 10000) return;
+        const drawings = value.drawings.map(clipboardDrawing);
+        if (drawings.some((item: Drawing | null) => !item)) return;
+        const pasted = drawings as Drawing[];
+        event.preventDefault();
+        updateDrawings(current => [...current, ...pasted]);
+        setSelectedId(null);
+        setSelectedDrawingIds(pasted.map(item => item.id));
+        setDrawingTool(null);
+        setHistoryAction(current => current + 1);
+      } catch { /* Ignore clipboard content that is not a valid drawing. */ }
+    };
+    window.addEventListener('copy', copy);
+    window.addEventListener('paste', paste);
+    return () => { window.removeEventListener('copy', copy); window.removeEventListener('paste', paste); };
+  }, [layout, selectedDrawingIds, backtestOpen, updateDrawings]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
@@ -727,16 +789,27 @@ export default function App() {
             </div>
           </details>;
         })}
+        <div className={`plot-sets-menu${plotSetsOpen ? ' open' : ''}`}>
+          <button type="button" className="plot-sets-trigger" aria-label="Conjuntos de dados plotados" title="Conjuntos plotados" aria-expanded={plotSetsOpen} aria-controls="plot-sets-dropdown" onClick={event => { const width = Math.min(320, window.innerWidth - 12); setPlotSetsMenuLeft(Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))); setPlotSetsOpen(open => !open); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/><path d="M9 16h6"/></svg></button>
+          {plotSetsOpen && <div id="plot-sets-dropdown" className="plot-sets-dropdown" role="group" aria-label="Conjuntos de dados plotados" style={{ left: plotSetsMenuLeft }}>
+            <div className="plot-sets-heading"><strong>Conjuntos plotados</strong><button type="button" className="plot-set-new" onClick={createPlotSet}>+ Novo conjunto</button></div>
+            {plotSetError && <p className="plot-set-error" role="alert">{plotSetError}</p>}
+            {plotSetState.sets.length ? <ul className="plot-set-list">{plotSetState.sets.map(item => <li key={item.id} className={plotSetState.activeId === item.id ? 'active' : undefined}>
+              {editingPlotSetId === item.id ? <input className="plot-set-name-input" aria-label="Nome do conjunto" autoFocus maxLength={60} value={plotSetNameDraft} onChange={event => setPlotSetNameDraft(event.target.value)} onBlur={() => { renamePlotSet(item.id, plotSetNameDraft); setEditingPlotSetId(null); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /> : <button type="button" className="plot-set-select" aria-current={plotSetState.activeId === item.id ? 'true' : undefined} role="menuitem" onClick={() => { activatePlotSet(item.id); setPlotSetsOpen(false); }}><strong>{item.name}</strong><small>{item.optionPoints.length} {item.optionPoints.length === 1 ? 'ponto' : 'pontos'}</small></button>}
+              <div className="plot-set-actions"><button type="button" aria-label={`Renomear ${item.name}`} title="Renomear conjunto" onClick={() => { setPlotSetNameDraft(item.name); setEditingPlotSetId(item.id); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L20 7.5 16.5 4 4 16.5Z"/><path d="m14.5 6 3.5 3.5"/></svg></button><button type="button" className="danger" aria-label={`Excluir ${item.name}`} title="Excluir conjunto" onClick={() => deletePlotSet(item.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></div>
+            </li>)}</ul> : <p className="plot-set-empty">Nenhum conjunto salvo. O primeiro será criado ao plotar dados.</p>}
+          </div>}
+        </div>
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}{layoutMessage === 'Não foi possível carregar o layout.' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</span>}
       <OptionsPanel />
       <nav className="header-tools" aria-label="Ferramentas">
         <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-label="Backtest" title="Backtest" aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><path d="M16 7h3v3"/></svg></button>
-        <button type="button" className="header-tool" aria-label="Monitor" title="Monitor"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
+        <button type="button" className={`header-tool${monitorOpen ? ' active' : ''}`} aria-label="Monitor" title="Monitor" aria-expanded={monitorOpen} aria-controls="monitor-sidebar" onClick={() => setMonitorOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
         <button type="button" className={`header-tool${chatOpen ? ' active' : ''}`} aria-label="Chat" title="Chat" aria-expanded={chatOpen} aria-controls="chat-sidebar" onClick={() => setChatOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
       </nav>
     </header>
-    <div className={`app-workspace${chatOpen ? ' chat-open' : ''}${chatResizing ? ' chat-resizing' : ''}`}>
+    <div className={`app-workspace${chatOpen ? ' chat-open' : ''}${chatResizing ? ' chat-resizing' : ''}${monitorOpen ? ' monitor-open' : ''}`}>
     <div className="app-main-content">
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
@@ -797,6 +870,22 @@ export default function App() {
     </dialog>
     </>}
     </div>
+    <aside id="monitor-sidebar" className="monitor-sidebar" aria-label="Monitor" aria-hidden={!monitorOpen}>
+      <section className="monitor-sidebar-panel" aria-labelledby="monitor-sidebar-title">
+        <header className="chat-sidebar-header"><h2 id="monitor-sidebar-title">Monitor</h2><div className="monitor-header-actions"><button type="button" aria-label="Adicionar item ao monitor" title="Adicionar item" tabIndex={monitorOpen ? 0 : -1} onClick={() => monitorDialog.current?.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" aria-label="Fechar monitor" title="Fechar monitor" tabIndex={monitorOpen ? 0 : -1} onClick={() => setMonitorOpen(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
+        <div className="monitor-sidebar-body">
+          {monitorItems.length ? <ul className="monitor-items">{monitorItems.map(item => <li key={item.id}><span>{item.name}</span><button type="button" aria-label={`Remover ${item.name}`} title="Remover item" tabIndex={monitorOpen ? 0 : -1} onClick={() => setMonitorItems(items => items.filter(value => value.id !== item.id))}>×</button></li>)}</ul> : <p className="monitor-empty">Nenhum item adicionado.</p>}
+        </div>
+      </section>
+    </aside>
+    <dialog ref={monitorDialog} className="monitor-dialog" aria-labelledby="monitor-dialog-title" onClose={() => setMonitorItem('')}>
+      <form className="monitor-add" onSubmit={event => { event.preventDefault(); const name = monitorItem.trim(); if (!name) return; setMonitorItems(items => [...items, { id: crypto.randomUUID(), name }]); monitorDialog.current?.close(); }}>
+        <h2 id="monitor-dialog-title">Adicionar item</h2>
+        <label htmlFor="monitor-item-name">Nome do item</label>
+        <input id="monitor-item-name" value={monitorItem} onChange={event => setMonitorItem(event.target.value)} placeholder="Nome do item" maxLength={120} autoFocus />
+        <div className="monitor-dialog-actions"><button type="button" onClick={() => monitorDialog.current?.close()}>Cancelar</button><button type="submit" disabled={!monitorItem.trim()}>Adicionar</button></div>
+      </form>
+    </dialog>
     <aside id="chat-sidebar" className="chat-sidebar" aria-label="Chat" aria-hidden={!chatOpen} style={chatOpen ? { flexBasis: chatWidth } : undefined}>
       <div className="chat-resize-handle" role="separator" aria-orientation="vertical" aria-label="Redimensionar painel do chat" aria-valuemin={chatWidthMin} aria-valuemax={chatWidthMax} aria-valuenow={Math.round(chatWidth)} tabIndex={chatOpen ? 0 : -1} onPointerDown={event => { if (!chatOpen || event.button !== 0) return; event.preventDefault(); chatResizeStart.current = { pointerId: event.pointerId, x: event.clientX, width: event.currentTarget.parentElement?.getBoundingClientRect().width ?? chatWidth }; setChatResizing(true); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const start = chatResizeStart.current; if (start?.pointerId === event.pointerId) resizeChatWidth(start.width + start.x - event.clientX); }} onPointerUp={event => { if (chatResizeStart.current?.pointerId === event.pointerId) { chatResizeStart.current = null; setChatResizing(false); } }} onPointerCancel={() => { chatResizeStart.current = null; setChatResizing(false); }} onLostPointerCapture={() => { chatResizeStart.current = null; setChatResizing(false); }} onKeyDown={event => { if (event.key === 'ArrowLeft') { event.preventDefault(); resizeChatWidth(chatWidth + 20); } else if (event.key === 'ArrowRight') { event.preventDefault(); resizeChatWidth(chatWidth - 20); } else if (event.key === 'Home') { event.preventDefault(); resizeChatWidth(chatWidthMin); } else if (event.key === 'End') { event.preventDefault(); resizeChatWidth(chatWidthMax); } }} />
       <section className="chat-sidebar-panel" aria-labelledby="chat-sidebar-title">

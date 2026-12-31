@@ -199,6 +199,52 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const blockVolumeDoubleClick = (event: MouseEvent) => {
       if (isVolumeAxis(event)) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
+    let horizontalScaleDrag: { pointer: number; canvas: HTMLCanvasElement; left: number; width: number; startX: number; spacing: number; price: { from: number; to: number } | null; started: boolean } | null = null;
+    const endHorizontalScale = () => {
+      const active = horizontalScaleDrag;
+      horizontalScaleDrag = null;
+      if (active?.canvas.hasPointerCapture(active.pointer)) active.canvas.releasePointerCapture(active.pointer);
+    };
+    const startHorizontalScale = (event: PointerEvent) => {
+      if (event.button !== 0 || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof window.HTMLCanvasElement) || document.body.classList.contains('target-mode-enabled')) return;
+      const bounds = element.getBoundingClientRect(), pane = chart.paneSize();
+      const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+      if (x < 0 || x >= pane.width || y < 0 || y >= pane.height || !chart.timeScale().getVisibleLogicalRange()) return;
+      const canvas = event.target;
+      horizontalScaleDrag = { pointer: event.pointerId, canvas, left: bounds.left, width: pane.width, startX: x, spacing: chart.timeScale().options().barSpacing, price: chart.priceScale('right').getVisibleRange(), started: false };
+      event.preventDefault(); event.stopImmediatePropagation();
+      canvas.setPointerCapture(event.pointerId);
+    };
+    const moveHorizontalScale = (event: PointerEvent) => {
+      const active = horizontalScaleDrag;
+      if (!active || active.pointer !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!event.altKey || !(event.buttons & 1)) { endHorizontalScale(); return; }
+      const x = Math.max(0, Math.min(active.width, event.clientX - active.left));
+      const distance = active.width - x, startDistance = active.width - active.startX;
+      if (!distance || !startDistance || (x === active.startX && !active.started)) return;
+      if (!active.started) {
+        if (active.price) {
+          const scale = chart.priceScale('right');
+          frozeFuturePrice.current = false;
+          scale.setAutoScale(false);
+          scale.setVisibleRange(active.price);
+        }
+        active.started = true;
+      }
+      chart.timeScale().applyOptions({ barSpacing: active.spacing * distance / startDistance });
+    };
+    const finishHorizontalScale = (event: PointerEvent) => {
+      if (horizontalScaleDrag?.pointer !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation(); endHorizontalScale();
+    };
+    const cancelHorizontalScaleOnKey = (event: KeyboardEvent) => { if (event.key === 'Alt') endHorizontalScale(); };
+    element.addEventListener('pointerdown', startHorizontalScale, true);
+    element.addEventListener('pointermove', moveHorizontalScale, true);
+    element.addEventListener('pointerup', finishHorizontalScale, true);
+    element.addEventListener('pointercancel', finishHorizontalScale, true);
+    window.addEventListener('keyup', cancelHorizontalScaleOnKey);
+    window.addEventListener('blur', endHorizontalScale);
     const zoomPriceWithWheel = (event: WheelEvent) => {
       if (!event.deltaY) return;
       const target = event.target;
@@ -339,6 +385,13 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       element.removeEventListener('pointerup', endVolumeDrag, true);
       element.removeEventListener('pointercancel', endVolumeDrag, true);
       element.removeEventListener('dblclick', blockVolumeDoubleClick, true);
+      endHorizontalScale();
+      element.removeEventListener('pointerdown', startHorizontalScale, true);
+      element.removeEventListener('pointermove', moveHorizontalScale, true);
+      element.removeEventListener('pointerup', finishHorizontalScale, true);
+      element.removeEventListener('pointercancel', finishHorizontalScale, true);
+      window.removeEventListener('keyup', cancelHorizontalScaleOnKey);
+      window.removeEventListener('blur', endHorizontalScale);
       chartSurface?.removeEventListener('wheel', zoomPriceWithWheel);
       window.cancelAnimationFrame(frame);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
