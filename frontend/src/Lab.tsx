@@ -247,7 +247,7 @@ export default function Lab() {
         </div>
         {condensedCards.map(card => <div key={card.id} className={`lab-future-card${selected === card.id ? ' selected' : ''}`} data-lab-card={card.id} aria-label={`${card.label} de opções do Lab`} {...cardHandlers(card.id)}>
           <div className="lab-card-label">{card.label}</div>
-          <table aria-label="Opções com vencimento e valor projetado"><tbody>{card.rows.map(({ type, expiry, strike, value }) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
+          <table aria-label="Opções com vencimento e valor projetado"><tbody>{card.rows.map(({ type, expiry, strike, value }, index) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{card.id === 'experimental' && index === 0 ? expiry.slice(0, 5) : expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
         </div>)}
         </div>
       </section>
