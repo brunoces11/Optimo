@@ -230,7 +230,7 @@ export default function Lab() {
       <section className="lab-icon-simulator" aria-labelledby="icon-simulator-title">
         <h2 id="icon-simulator-title">Simulador de estados</h2>
         <div className="lab-icon-simulator-content">
-          <button type="button" className={`lab-state-icon lab-state-${simulatorState.id}`} onMouseEnter={() => setIconHovered(true)} onMouseLeave={() => setIconHovered(false)} onClick={() => setIconStateIndex(index => (index + 1) % simulatorStates.length)} aria-label={`Estado ${simulatorState.label}. Clique para ver o próximo estado.`}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M37 9H24C13 9 7 15 7 24s6 15 17 15h13v-9H25c-6 0-8-2-8-6s2-6 8-6h12z" /></svg></button>
+          <button type="button" className={`lab-state-icon lab-state-${simulatorState.id}`} onMouseEnter={() => setIconHovered(true)} onMouseLeave={() => setIconHovered(false)} onClick={() => { setIconHovered(false); setIconStateIndex(index => (index + 1) % simulatorStates.length); }} aria-label={`Estado ${simulatorState.label}. Clique para ver o próximo estado.`}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M37 9H24C13 9 7 15 7 24s6 15 17 15h13v-9H25c-6 0-8-2-8-6s2-6 8-6h12z" /></svg></button>
           <div aria-live="polite"><strong>{simulatorState.label}</strong><span>{simulatorState.description}</span><small>Clique para avançar</small></div>
         </div>
       </section>
