@@ -6,6 +6,7 @@ import sqlite3
 from typing import Annotated, Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
@@ -14,6 +15,7 @@ from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle
 import backtest_store
 from backtest_runner import BacktestWorker
 from backtest_service import catalog as backtest_catalog, normalize_config
+from dashboard_pesquisa import load_dashboard
 
 app = FastAPI(title='Optimo')
 store = CandleStore()
@@ -309,6 +311,23 @@ def candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=f'Dados indisponíveis: {exc}') from exc
+
+
+@app.get('/api/dash/pesquisa')
+def dash_pesquisa():
+    try:
+        return load_dashboard()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail=f'Pesquisa indisponível: {exc}') from exc
+
+
+@app.get('/dash', include_in_schema=False)
+@app.get('/dash/', include_in_schema=False)
+def dash_page():
+    index = frontend_dist / 'index.html'
+    if not index.is_file():
+        raise HTTPException(status_code=503, detail='Frontend compilado indisponível.')
+    return FileResponse(index)
 
 
 if frontend_dist.is_dir():
