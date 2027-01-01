@@ -1,0 +1,30 @@
+MAPA OPERACIONAL — ÍCONES E ESTADOS
+
+Este mapa registra os conceitos visuais das referências. O Lab é uma simulação de front-end, sem monitoramento, ordens ou regras operacionais conectadas.
+
+ÍCONES PRINCIPAIS
+- C: Call.
+- P: Put. Os conceitos de cores e estados também se aplicam ao P.
+
+ESTADOS VISUAIS (ordem da legenda de referência)
+1. Standby: fundo branco, letra cinza; aguardando ação.
+2. Hover / chamada para ação: fundo branco, letra verde. Ao passar o cursor, indica o próximo item a clicar para avançar; pode pulsar.
+3. Passado: fundo cinza, letra branca; etapa passada.
+4. Futuro dinâmico ativo: fundo verde, letra branca; item ativo e monitorado.
+5. Erro: letra vermelha; sinaliza erro de comunicação ou outro erro, inclusive quando o item estiver ativo, conforme o erro.
+6. Reservado: fundo e letra brancos; significado ainda não definido na referência.
+7. Azul coringa: letra azul; significado a definir.
+8. Gold: letra dourada; profit e alvo atingidos. Regras detalhadas serão definidas depois.
+9. Outros: espaço para novas cores e estados.
+
+O simulador do Lab percorre os exemplos por clique apenas para demonstração; essa sequência não define uma máquina de estados operacional. A amostra verde representa o hover, e não uma ação ou monitoramento real.
+
+ÍCONES COMPLEMENTARES DA SEGUNDA REFERÊNCIA
+- +: confirmar adição de registro ao monitor.
+- ✓: executar ordem e salvar log, conforme anotação da referência.
+- X: arquivar, sem deletar.
+- Ampulheta: tempo aproximado.
+- Troféu: referência visual com variações dourada, verde e cinza. A imagem associa dourado a validação/confirmação e verde a profit positivo; características e regras específicas serão definidas posteriormente.
+- Alvo: aparece parcialmente na referência; significado ainda não definido.
+
+As anotações de ícones complementares são conceitos documentados, não funcionalidades implementadas ou regras finais.

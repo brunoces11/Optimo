@@ -23,6 +23,17 @@ const condensedCards = [
   { id: 'experimental', label: 'Card 3', rows: experimentalRows },
 ];
 
+const iconStates = [
+  { id: 'standby', label: 'Standby', description: 'Aguardando ação' },
+  { id: 'hover', label: 'Hover · próximo passo', description: 'Convite para clicar e avançar' },
+  { id: 'past', label: 'Passado', description: 'Etapa passada' },
+  { id: 'active', label: 'Futuro ativo', description: 'Dinâmico e monitorado' },
+  { id: 'error', label: 'Erro', description: 'Erro de comunicação ou outro erro' },
+  { id: 'reserved', label: 'Reservado', description: 'Estado ainda não definido' },
+  { id: 'blue', label: 'Azul coringa', description: 'Uso a definir' },
+  { id: 'gold', label: 'Gold · profit + alvo', description: 'Profit e alvo atingidos' },
+] as const;
+
 export default function Lab() {
   const chartElement = useRef<HTMLDivElement>(null);
   const cardLayer = useRef<HTMLDivElement>(null);
@@ -30,6 +41,10 @@ export default function Lab() {
   const cardScale = useRef(1);
   const offsets = useRef<Record<string, { x: number; y: number }>>({ original: { x: 0, y: 0 }, future: { x: 0, y: 0 }, experimental: { x: 0, y: 0 } });
   const [selected, setSelected] = useState<string | null>(null);
+  const [iconStateIndex, setIconStateIndex] = useState(0);
+  const [iconHovered, setIconHovered] = useState(false);
+  const simulatorStates = [0, 3, 2, 4, 7];
+  const simulatorState = iconStates[iconStateIndex === 0 && iconHovered ? 1 : simulatorStates[iconStateIndex]];
 
   useEffect(() => {
     const element = chartElement.current;
@@ -159,7 +174,7 @@ export default function Lab() {
       if (['KeyO', 'Digit0', 'Numpad0'].includes(event.code) && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
         fitCards();
         event.preventDefault();
-      } else if (event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      } else if (event.code === 'Space' && !(event.target instanceof HTMLElement && event.target.closest('button, a')) && !event.altKey && !event.ctrlKey && !event.metaKey) {
         space = true; event.preventDefault();
       }
     };
@@ -201,6 +216,25 @@ export default function Lab() {
 
   return <main className="lab">
     <header className="lab-header"><strong>OPTIMO</strong><span>Lab</span><span className="lab-caption">Prévia visual · dados ilustrativos</span></header>
+    <div className="lab-icon-examples">
+      <section className="lab-icon-legend" aria-labelledby="icon-legend-title">
+        <h2 id="icon-legend-title">Legenda de estados</h2>
+        <div className="lab-icon-legend-scroll"><div className="lab-icon-grid">
+          {iconStates.map(state => <div className="lab-icon-example" key={state.id}>
+            <span className={`lab-state-icon lab-state-${state.id}`} aria-hidden="true">C</span>
+            <span className="lab-icon-example-label">{state.label}</span>
+          </div>)}
+          <div className="lab-icon-example"><span className="lab-state-icon lab-state-more" aria-hidden="true">C</span><span className="lab-icon-example-label">Outros</span></div>
+        </div></div>
+      </section>
+      <section className="lab-icon-simulator" aria-labelledby="icon-simulator-title">
+        <h2 id="icon-simulator-title">Simulador de estados</h2>
+        <div className="lab-icon-simulator-content">
+          <button type="button" className={`lab-state-icon lab-state-${simulatorState.id}`} onMouseEnter={() => setIconHovered(true)} onMouseLeave={() => setIconHovered(false)} onClick={() => setIconStateIndex(index => (index + 1) % simulatorStates.length)} aria-label={`Estado ${simulatorState.label}. Clique para ver o próximo estado.`}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M37 9H24C13 9 7 15 7 24s6 15 17 15h13v-9H25c-6 0-8-2-8-6s2-6 8-6h12z" /></svg></button>
+          <div aria-live="polite"><strong>{simulatorState.label}</strong><span>{simulatorState.description}</span><small>Clique para avançar</small></div>
+        </div>
+      </section>
+    </div>
     <div className="lab-workspace">
       <aside className="lab-toolbar" aria-label="Períodos ilustrativos"><span>15m</span><span>30m</span><span>1h</span><span>2h</span><span>4h</span><span>8h</span><span>12h</span><span>1d</span><span>1w</span></aside>
       <section className="lab-chart" aria-label="Canvas de preços ilustrativo">
