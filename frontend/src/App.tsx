@@ -9,6 +9,7 @@ import { useLayout } from './useLayout';
 import { formatBtc } from './formatBtc';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
+const resolutionOptions: [Resolution, string][] = [['15M', '15m'], ['30M', '30m'], ['1H', '1h'], ['2H', '2h'], ['4H', '4h'], ['8H', '8h'], ['12H', '12h'], ['1D', '1d'], ['1W', '1w']];
 const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }[] = [
   { value: 'solid', label: 'Linha contínua' },
   { value: 'dashed', label: 'Linha tracejada', dash: '6 4' },
@@ -164,6 +165,9 @@ export default function App() {
   const [backtestOpen, setBacktestOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [monitorOpen, setMonitorOpen] = useState(false);
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const [periodMenuPosition, setPeriodMenuPosition] = useState({ top: 6, left: 38 });
+  const periodSelectorRef = useRef<HTMLDivElement>(null);
   const [monitorItem, setMonitorItem] = useState('');
   const [monitorItems, setMonitorItems] = useState<{ id: string; name: string }[]>([]);
   const monitorDialog = useRef<HTMLDialogElement>(null);
@@ -195,6 +199,19 @@ export default function App() {
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [openExpiry, setOpenExpiry] = useState<string | null>(initialOptions?.openExpiry ?? null);
+  useEffect(() => {
+    if (!periodMenuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setPeriodMenuOpen(false); };
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof window.Element && !periodSelectorRef.current?.contains(event.target)) setPeriodMenuOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('pointerdown', closeOutside);
+    return () => {
+      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('pointerdown', closeOutside);
+    };
+  }, [periodMenuOpen]);
   useEffect(() => {
     if (!openExpiry) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -845,8 +862,13 @@ export default function App() {
     <section className="chart-area">
       <div className="chart-quote"><BitcoinQuote /></div>
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
-        <div className="period-list" role="group" aria-label="Período do gráfico">
-          {([['15M', '15m'], ['30M', '30m'], ['1H', '1h'], ['2H', '2h'], ['4H', '4h'], ['8H', '8h'], ['12H', '12h'], ['1D', '1d'], ['1W', '1w']] as [Resolution, string][]).map(([value, label]) => <button key={value} type="button" aria-pressed={resolution === value} onClick={() => updateLayout({ resolution: value })}>{label}</button>)}
+        <div className="period-selector" ref={periodSelectorRef}>
+          <button type="button" className="period-selector-trigger" aria-label={`Período do gráfico: ${resolutionOptions.find(([value]) => value === resolution)?.[1] ?? resolution}`} title="Escolher período do gráfico" aria-expanded={periodMenuOpen} aria-controls="period-menu" onClick={event => { const bounds = event.currentTarget.getBoundingClientRect(); setPeriodMenuPosition({ top: bounds.top, left: bounds.right + 4 }); setPeriodMenuOpen(open => !open); }}>
+            {resolutionOptions.find(([value]) => value === resolution)?.[1] ?? resolution}
+          </button>
+          {periodMenuOpen && <div id="period-menu" className="period-menu" role="group" aria-label="Intervalos de tempo" style={{ top: periodMenuPosition.top, left: periodMenuPosition.left }}>
+            {resolutionOptions.map(([value, label]) => <button key={value} type="button" aria-pressed={resolution === value} onClick={() => { updateLayout({ resolution: value }); setPeriodMenuOpen(false); }}>{label}</button>)}
+          </div>}
         </div>
         <div className="toolbar-separator" aria-hidden="true" />
         <div className="drawing-tools">
