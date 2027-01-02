@@ -195,6 +195,14 @@ export default function App() {
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [openExpiry, setOpenExpiry] = useState<string | null>(initialOptions?.openExpiry ?? null);
+  useEffect(() => {
+    if (!openExpiry) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenExpiry(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [openExpiry]);
   const { layout, ready: layoutLoaded, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
   const layoutReady = Boolean(layout);
   const timeZone = layout?.time_zone ?? 'UTC';
@@ -758,7 +766,7 @@ export default function App() {
       : { ...anchor, ...common, model_version: 1, contracts: contracts.map(row => ({ ...row, state: 'loading', estimate_btc: null, reason: null, reference: null })) };
   }));
 
-  return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
+  return <main onPointerDown={(event) => { const target = event.target; if (target instanceof window.Element) { const openMenu = event.currentTarget.querySelector('.expiry-tab-menu[open]'); if (openMenu && !openMenu.contains(target) && !target.closest('.expiry-tab-menu')) setOpenExpiry(null); } if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
     <header>
       <div className="identity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#7db5ff" strokeWidth="1.5" /><path d="M12 5.5v13M5.5 12h13" stroke="#7db5ff" strokeWidth="1.2" strokeLinecap="round" /><circle cx="12" cy="12" r="2" fill="#e4ebf3" /></svg><button type="button" className="identity-home" aria-label="Início — Canvas de análise" title="Início" onClick={() => setBacktestOpen(false)}><strong>OPTIMO</strong></button></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
