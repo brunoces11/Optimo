@@ -186,6 +186,7 @@ def main() -> int:
     original_derive = collector._derive_option_pages
     original_print = getattr(collector, 'print', None)
     current = None
+    current_event = None
 
     def report() -> None:
         elapsed = time.monotonic() - started
@@ -193,6 +194,12 @@ def main() -> int:
         estimate = f'{eta / 60:.1f} min' if eta is not None else 'calculando'
         print(f'Progresso: {done}/{total} unidades processadas ({100 * done / total if total else 100:.1f}%); '
               f'estimativa restante: {estimate}. Falhas: {errors}.', flush=True)
+        event = current_event or {}
+        period_start = event.get('start_ms', chunk_start)
+        period_end = event.get('end_ms', chunk_end)
+        print(f'Registro: {current}; período UTC {format_time(period_start)} até {format_time(period_end)}; '
+              f'intervalo {event.get("resolution", "-")}; status {event.get("status", "-")}; '
+              f'candles {event.get("candles", "-")}.', flush=True)
 
     def chart_gaps(market, instrument, resolution, page_start, page_end, **kwargs):
         for gap_start, gap_end in page_gaps(args.db, market, instrument, resolution, page_start, page_end):
@@ -207,7 +214,7 @@ def main() -> int:
         return pages
 
     def progress_print(message, *args, **kwargs):
-        nonlocal current, done
+        nonlocal current, current_event, done
         try:
             event = json.loads(message)
         except (TypeError, ValueError):
@@ -220,6 +227,7 @@ def main() -> int:
             done += 1
             report()
         current = instrument
+        current_event = event
         if event.get('status') == 'failed':
             print(f'Falha: {instrument} {event.get("resolution")}: {event.get("error")}', flush=True)
 
@@ -234,6 +242,7 @@ def main() -> int:
             print(f'Coletando {format_time(chunk_start)} a {format_time(chunk_end)}: '
                   f'{len(selected)} opções; perpétuo {"pendente" if pending_perpetual else "coberto"}.', flush=True)
             current = None
+            current_event = None
             backtest_data.option_universe = lambda: selected
             result = collector.collect_history(path=args.db, start_ms=chunk_start, end_ms=chunk_end,
                 resolutions=REQUESTED_HISTORY_RESOLUTIONS, markets=markets,

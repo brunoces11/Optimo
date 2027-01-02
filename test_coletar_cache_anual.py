@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -53,17 +54,25 @@ class AnnualCacheTests(unittest.TestCase):
             def collect(**kwargs):
                 annual.backtest_data._chart_page('options', option['instrument_name'],
                     '15M', start, end, db_path=db, use_cache=True, max_cache_bytes=100_000_000)
-                collector.print('{"instrument":"BTC-TEST-C","resolution":"15M","status":"unavailable"}')
+                collector.print(json.dumps({'instrument': option['instrument_name'],
+                    'resolution': '15M', 'status': 'unavailable', 'start_ms': start,
+                    'end_ms': end, 'candles': 0}))
                 return {'pages_failed': 0, 'pages_empty': 1, 'catalog_incomplete': False, 'errors': []}
 
+            output = io.StringIO()
             with patch.object(sys, 'argv', ['collector', '--db', str(db)]), \
                  patch.object(annual.time, 'time_ns', return_value=end * 1_000_000), \
                  patch.object(annual, 'load_catalog', return_value=([option], False)), \
                  patch.object(annual.backtest_data, '_chart_page', side_effect=chart), \
                  patch.object(collector, 'collect_history', side_effect=collect) as run, \
-                 contextlib.redirect_stdout(io.StringIO()):
+                 contextlib.redirect_stdout(output):
                 self.assertEqual(annual.main(), 0)
                 self.assertEqual(annual.main(), 0)
+            lines = output.getvalue().splitlines()
+            progress = next(index for index, line in enumerate(lines) if line.startswith('Progresso:'))
+            self.assertIn('BTC-TEST-C', lines[progress + 1])
+            self.assertIn(annual.format_time(start), lines[progress + 1])
+            self.assertIn('intervalo 15M; status unavailable; candles 0', lines[progress + 1])
             self.assertEqual(requests, [(split, end)])
             self.assertEqual(run.call_count, 1)
 
