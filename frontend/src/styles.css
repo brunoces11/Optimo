@@ -97,6 +97,9 @@ main > header { padding-left: 11px; }
 .identity strong { color: #e4ebf3; font-size: 13px; letter-spacing: .04em; }
 .identity-separator { height: 14px; border-left: 1px solid #455262; }
 .bitcoin-quote { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
+.bitcoin-symbol { color: #e4ebf3; font-weight: 700; }
+.bitcoin-quote-separator { color: #586779; }
+.chart-quote { position: absolute; z-index: 6; top: 5px; right: 5px; padding: 3px 7px; border-radius: 4px; background: #0c1016dd; }
 .bitcoin-change.up { color: #40d693; }
 .bitcoin-change.down { color: #ff6b6b; }
 .bitcoin-price { color: #e4ebf3; }

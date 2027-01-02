@@ -153,7 +153,9 @@ function BitcoinQuote() {
   const change = quote?.change;
   const direction = change == null || change === 0 ? 'neutral' : change > 0 ? 'up' : 'down';
   return <span className="bitcoin-quote" title="BTC-PERPETUAL · Deribit · variação nas últimas 24 horas" aria-label={quote ? `BTC perpetual, ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(quote.price)} dólares, variação em 24 horas ${change == null ? 'indisponível' : `${change.toFixed(2)} por cento`}` : 'Cotação BTC perpetual indisponível'}>
+    <strong className="bitcoin-symbol">BTC</strong><span className="bitcoin-quote-separator" aria-hidden="true">|</span>
     <span className={`bitcoin-change ${direction}`}><span aria-hidden="true">{direction === 'up' ? '▲' : direction === 'down' ? '▼' : '–'}</span> {change == null ? '—' : `${new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' }).format(change)}%`}</span>
+    <span className="bitcoin-quote-separator" aria-hidden="true">|</span>
     <span className="bitcoin-price">{quote ? new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(quote.price) : '—'}</span>
   </span>;
 }
@@ -758,7 +760,7 @@ export default function App() {
 
   return <main onPointerDown={(event) => { const target = event.target; if (event.button === 0 && (selectedId || selectedDrawingIds.length) && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) clearSelection(); }}>
     <header>
-      <div className="identity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#7db5ff" strokeWidth="1.5" /><path d="M12 5.5v13M5.5 12h13" stroke="#7db5ff" strokeWidth="1.2" strokeLinecap="round" /><circle cx="12" cy="12" r="2" fill="#e4ebf3" /></svg><button type="button" className="identity-home" aria-label="Início — Canvas de análise" title="Início" onClick={() => setBacktestOpen(false)}><strong>OPTIMO</strong></button><span className="identity-separator" aria-hidden="true" /><BitcoinQuote /></div>
+      <div className="identity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#7db5ff" strokeWidth="1.5" /><path d="M12 5.5v13M5.5 12h13" stroke="#7db5ff" strokeWidth="1.2" strokeLinecap="round" /><circle cx="12" cy="12" r="2" fill="#e4ebf3" /></svg><button type="button" className="identity-home" aria-label="Início — Canvas de análise" title="Início" onClick={() => setBacktestOpen(false)}><strong>OPTIMO</strong></button></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
         {optionCatalogError && <button type="button" className="expiry-error" onClick={() => { setOptionCatalogError(''); setCatalogRetry(value => value + 1); }}>Opções indisponíveis · tentar novamente</button>}
         {expiryDates.map(timestamp => {
@@ -834,6 +836,7 @@ export default function App() {
     <div className="app-main-content">
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
+      <div className="chart-quote"><BitcoinQuote /></div>
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
         <div className="period-list" role="group" aria-label="Período do gráfico">
           {([['15M', '15m'], ['30M', '30m'], ['1H', '1h'], ['2H', '2h'], ['4H', '4h'], ['8H', '8h'], ['12H', '12h'], ['1D', '1d'], ['1W', '1w']] as [Resolution, string][]).map(([value, label]) => <button key={value} type="button" aria-pressed={resolution === value} onClick={() => updateLayout({ resolution: value })}>{label}</button>)}
