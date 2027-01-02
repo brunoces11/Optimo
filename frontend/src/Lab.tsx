@@ -16,6 +16,8 @@ const futureRows = [
   { type: 'P', expiry: '29/01/2027', strike: '46.000', value: '0,0393' },
 ];
 
+export const formatLabStrike = (strike: string) => String(Number(strike.replace(/\./g, '')) / 1000);
+
 // Separate identity and data keep Card 3 ready for its own behavior.
 const experimentalRows = futureRows.map(row => ({ ...row }));
 const condensedCards = [
@@ -34,6 +36,31 @@ const iconStates = [
   { id: 'gold', label: 'Gold · profit + alvo', description: 'Profit e alvo atingidos' },
 ] as const;
 
+const darkIconStates = [
+  { id: 'dark-standby', label: 'Standby', description: 'Aguardando ação' },
+  { id: 'dark-hover', label: 'Hover · próximo passo', description: 'Convite para clicar e avançar' },
+  { id: 'dark-past', label: 'Passado · fixo', description: 'Contrato vencido · registro histórico' },
+] as const;
+
+function IconSimulator({ title, titleId, variant = 'standard' }: { title: string; titleId: string; variant?: 'standard' | 'dark' }) {
+  const [iconStateIndex, setIconStateIndex] = useState(0);
+  const [iconHovered, setIconHovered] = useState(false);
+  const simulatorStates = variant === 'dark'
+    ? [darkIconStates[0], iconStates[3], darkIconStates[2], iconStates[4], iconStates[7]]
+    : [iconStates[0], iconStates[3], iconStates[2], iconStates[4], iconStates[7]];
+  const simulatorState = iconStateIndex === 0 && iconHovered
+    ? variant === 'dark' ? darkIconStates[1] : iconStates[1]
+    : simulatorStates[iconStateIndex];
+
+  return <section className="lab-icon-simulator" aria-labelledby={titleId}>
+    <h2 id={titleId}>{title}</h2>
+    <div className="lab-icon-simulator-content">
+      <button type="button" className={`lab-state-icon lab-state-${simulatorState.id}`} onMouseEnter={() => setIconHovered(true)} onMouseLeave={() => setIconHovered(false)} onClick={() => { setIconHovered(false); setIconStateIndex(index => (index + 1) % simulatorStates.length); }} aria-label={`Estado ${simulatorState.label}. Clique para ver o próximo estado.`}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M37 9H24C13 9 7 15 7 24s6 15 17 15h13v-9H25c-6 0-8-2-8-6s2-6 8-6h12z" /></svg></button>
+      <div aria-live="polite"><strong>{simulatorState.label}</strong><span>{simulatorState.description}</span><small>Clique para avançar</small></div>
+    </div>
+  </section>;
+}
+
 export default function Lab() {
   const chartElement = useRef<HTMLDivElement>(null);
   const cardLayer = useRef<HTMLDivElement>(null);
@@ -41,10 +68,6 @@ export default function Lab() {
   const cardScale = useRef(1);
   const offsets = useRef<Record<string, { x: number; y: number }>>({ original: { x: 0, y: 0 }, future: { x: 0, y: 0 }, experimental: { x: 0, y: 0 } });
   const [selected, setSelected] = useState<string | null>(null);
-  const [iconStateIndex, setIconStateIndex] = useState(0);
-  const [iconHovered, setIconHovered] = useState(false);
-  const simulatorStates = [0, 3, 2, 4, 7];
-  const simulatorState = iconStates[iconStateIndex === 0 && iconHovered ? 1 : simulatorStates[iconStateIndex]];
 
   useEffect(() => {
     const element = chartElement.current;
@@ -221,19 +244,14 @@ export default function Lab() {
         <h2 id="icon-legend-title">Legenda de estados</h2>
         <div className="lab-icon-legend-scroll"><div className="lab-icon-grid">
           {iconStates.map(state => <div className="lab-icon-example" key={state.id}>
-            <span className={`lab-state-icon lab-state-${state.id}`} aria-hidden="true">C</span>
+            <span className={`lab-state-icon lab-state-${state.id === 'standby' ? 'dark-standby' : state.id === 'hover' ? 'dark-hover' : state.id === 'past' ? 'dark-past' : state.id}`} aria-hidden="true">C</span>
             <span className="lab-icon-example-label">{state.label}</span>
           </div>)}
           <div className="lab-icon-example"><span className="lab-state-icon lab-state-more" aria-hidden="true">C</span><span className="lab-icon-example-label">Outros</span></div>
         </div></div>
       </section>
-      <section className="lab-icon-simulator" aria-labelledby="icon-simulator-title">
-        <h2 id="icon-simulator-title">Simulador de estados</h2>
-        <div className="lab-icon-simulator-content">
-          <button type="button" className={`lab-state-icon lab-state-${simulatorState.id}`} onMouseEnter={() => setIconHovered(true)} onMouseLeave={() => setIconHovered(false)} onClick={() => { setIconHovered(false); setIconStateIndex(index => (index + 1) % simulatorStates.length); }} aria-label={`Estado ${simulatorState.label}. Clique para ver o próximo estado.`}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M37 9H24C13 9 7 15 7 24s6 15 17 15h13v-9H25c-6 0-8-2-8-6s2-6 8-6h12z" /></svg></button>
-          <div aria-live="polite"><strong>{simulatorState.label}</strong><span>{simulatorState.description}</span><small>Clique para avançar</small></div>
-        </div>
-      </section>
+      <IconSimulator title="Simulador de estados" titleId="icon-simulator-title" />
+      <IconSimulator title="Simulador de estados 2" titleId="icon-simulator-2-title" variant="dark" />
     </div>
     <div className="lab-workspace">
       <aside className="lab-toolbar" aria-label="Períodos ilustrativos"><span>15m</span><span>30m</span><span>1h</span><span>2h</span><span>4h</span><span>8h</span><span>12h</span><span>1d</span><span>1w</span></aside>
@@ -247,7 +265,7 @@ export default function Lab() {
         </div>
         {condensedCards.map(card => <div key={card.id} className={`lab-future-card${selected === card.id ? ' selected' : ''}`} data-lab-card={card.id} aria-label={`${card.label} de opções do Lab`} {...cardHandlers(card.id)}>
           <div className="lab-card-label">{card.label}</div>
-          <table aria-label="Opções com vencimento e valor projetado"><tbody>{card.rows.map(({ type, expiry, strike, value }, index) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{card.id === 'experimental' && index === 0 ? expiry.slice(0, 5) : expiry}</td><td>{strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
+          <table aria-label="Opções com vencimento e valor projetado"><tbody>{card.rows.map(({ type, expiry, strike, value }) => <tr key={`${type}-${expiry}-${strike}`}><td className="lab-future-type">{type}</td><td>{card.id === 'experimental' ? expiry.slice(0, 5) : expiry}</td><td>{card.id === 'experimental' ? formatLabStrike(strike) : strike}</td><td className="lab-future-up">▲ {value}</td></tr>)}</tbody></table>
         </div>)}
         </div>
       </section>

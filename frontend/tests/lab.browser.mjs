@@ -12,7 +12,7 @@ import process from 'node:process';
 const harness = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import Lab from './src/Lab';
+import Lab, { formatLabStrike } from './src/Lab';
 const nextPaint = () => new Promise(resolve => window.requestAnimationFrame(resolve));
 const browserFrame = window.requestAnimationFrame.bind(window);
 window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
@@ -65,13 +65,26 @@ async function run() { try {
   // Run occlusion checks first so the previous two-card regression fails for
   // the actual cause, rather than only for the newly requested third card.
   visible('initial');
+  const simulators = [...document.querySelectorAll('.lab-icon-simulator')];
+  ensure(simulators.length === 2, 'Expected two state simulators');
+  ensure(simulators[1].querySelector('h2').textContent === 'Simulador de estados 2', 'Second simulator title changed');
+  const simulatorLabels = () => simulators.map(simulator => simulator.querySelector('strong').textContent);
+  ensure(simulatorLabels().join('|') === 'Standby|Standby', 'Simulators do not start in standby');
+  simulators[1].querySelector('button').click(); await wait();
+  ensure(simulatorLabels().join('|') === 'Standby|Futuro ativo', 'Second simulator changed the first');
+  simulators[0].querySelector('button').click(); await wait();
+  simulators[0].querySelector('button').click(); await wait();
+  ensure(simulatorLabels().join('|') === 'Passado|Futuro ativo', 'First simulator changed the second');
   ensure(cards().length === 3, 'Expected exactly three cards');
   const [original, second, third] = cards();
   ensure(new Set(cards().map(card => card.dataset.labCard)).size === 3, 'Cards share an identity');
   ensure(original.querySelector('th')?.colSpan === 3, 'Production expiry heading changed');
   ensure(original.querySelectorAll('tr').length === 7, 'Production rows changed');
   ensure(second.querySelectorAll('tr').length === 6 && [...second.querySelectorAll('tr')].every(row => row.cells.length === 4), 'Card 2 lost the condensed rows');
-  ensure(second.querySelector('table').textContent === third.querySelector('table').textContent, 'Card 3 is not a copy of Card 2');
+  ensure([...third.querySelectorAll('tr')].every((row, index) => [...row.cells].every((cell, column) => cell.textContent === (column === 1 ? second.querySelectorAll('tr')[index].cells[column].textContent.slice(0, 5) : column === 2 ? formatLabStrike(second.querySelectorAll('tr')[index].cells[column].textContent) : second.querySelectorAll('tr')[index].cells[column].textContent))), 'Card 3 rows or shortened dates changed');
+  ensure([...third.querySelectorAll('tr:first-child td')].every((cell, column) => parseFloat(getComputedStyle(cell).paddingLeft) === (column === 1 ? 8 : 4)), 'Card 3 column padding changed');
+  ensure(formatLabStrike('35.500') === '35.5' && formatLabStrike('32.500') === '32.5' && formatLabStrike('40.000') === '40', 'Card 3 strike format changed');
+  ensure(third.querySelector('tr td:nth-child(3)').getBoundingClientRect().width < second.querySelector('tr td:nth-child(3)').getBoundingClientRect().width, 'Card 3 strike column is not compact');
   const before = bounds();
   await drag(third, 80, 65);
   const after = bounds();

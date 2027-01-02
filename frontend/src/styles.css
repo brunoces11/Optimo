@@ -149,7 +149,7 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .connection.waiting, .connection.offline, .options-status.waiting, .options-status.offline { color: #ef8f8f; }
 .status-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .options-status:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
-.sidebar-tools { position: absolute; z-index: 7; top: 0; left: 0; width: 32px; display: flex; flex-direction: column; align-items: center; gap: 3.2px; padding: 6.4px 2.4px 0; background: #0c1016; }
+.sidebar-tools { flex: 0 0 32px; width: 32px; display: flex; flex-direction: column; align-items: center; gap: 3.2px; padding: 6.4px 2.4px; border-left: 1px solid #202a36; overflow-y: auto; background: #0c1016; }
 .backtest-nav, .header-tool { display: grid; place-items: center; width: 26px; height: 26px; padding: 4px; color: #8290a1; border: 1px solid transparent; }
 .backtest-nav:hover, .header-tool:hover, .backtest-nav:focus-visible, .header-tool:focus-visible { color: #dbe3ed; border-color: #334559; }
 .backtest-nav.active { color: #7db5ff; background: #172b42; border-color: #36516e; }
@@ -189,7 +189,7 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .monitor-items li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: #17212e; border: 1px solid #263647; border-radius: 4px; font-size: 12px; }
 .monitor-items li span { overflow-wrap: anywhere; }
 .monitor-items li button { flex: 0 0 auto; color: #aebac9; font-size: 18px; line-height: 1; }
-.backtest-screen { flex: 1; min-height: 0; margin-left: 32px; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 12px; color: #dbe3ed; background: #0c1016; }
+.backtest-screen { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 12px; color: #dbe3ed; background: #0c1016; }
 .backtest-screen-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .backtest-screen-top h1 { margin: 0; font-size: 18px; font-weight: 600; }
 .backtest-screen-top p, .backtest-section-heading span { margin: 3px 0 0; color: #8290a1; font-size: 11px; }

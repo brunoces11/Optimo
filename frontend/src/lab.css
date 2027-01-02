@@ -14,6 +14,9 @@
 .lab-state-hover { color: #20d83c; }
 .lab-state-past { background: #999; color: #fff; }
 .lab-state-active { background: #20d83c; color: #fff; }
+.lab-icon-legend .lab-state-dark-standby { background: #999; color: #fff; }
+.lab-icon-legend .lab-state-dark-hover { background: #999; color: #20d83c; }
+.lab-icon-legend .lab-state-dark-past { background: #343941; color: #aeb4bc; }
 .lab-state-error { color: #e62727; }
 .lab-state-reserved { color: #fff; }
 .lab-state-blue { color: #087de5; }
@@ -26,6 +29,9 @@
 .lab-icon-simulator button.lab-state-hover { background-color: #f6f6f6; color: #20d83c; }
 .lab-icon-simulator button.lab-state-active { background-color: #20d83c; color: #fff; }
 .lab-icon-simulator button.lab-state-past { background-color: #999; color: #fff; }
+.lab-icon-simulator button.lab-state-dark-standby { background-color: #999; color: #fff; }
+.lab-icon-simulator button.lab-state-dark-hover { background-color: #999; color: #20d83c; }
+.lab-icon-simulator button.lab-state-dark-past { background-color: #343941; color: #aeb4bc; }
 .lab-icon-simulator button.lab-state-error { background-color: #f6f6f6; color: #e62727; }
 .lab-icon-simulator button.lab-state-gold { background-color: #f6f6f6; color: #daa520; }
 .lab-icon-simulator button svg { width: 48px; height: 48px; fill: currentColor; stroke: #30343a; stroke-width: 1; stroke-linejoin: round; }
@@ -51,6 +57,7 @@
 .lab-future-card { position: absolute; visibility: hidden; pointer-events: auto; touch-action: none; cursor: grab; border: 2px solid #bfa5f3; border-radius: 4px; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .lab-future-card table { border-collapse: collapse; }
 .lab-future-card td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
+.lab-future-card[data-lab-card="experimental"] td:not(:nth-child(2)) { padding-left: 4px; padding-right: 4px; }
 .lab-future-card td:last-child { border-right: 0; }
 .lab-future-card tr:last-child td { border-bottom: 0; }
 .lab-future-card .lab-future-type { font-weight: 700; }

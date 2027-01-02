@@ -853,12 +853,6 @@ export default function App() {
     </header>
     <div className={`app-workspace${chatOpen ? ' chat-open' : ''}${chatResizing ? ' chat-resizing' : ''}${monitorOpen ? ' monitor-open' : ''}`}>
     <div className="app-main-content">
-      <nav className="sidebar-tools" aria-label="Ferramentas">
-        <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-label="Backtest" title="Backtest" aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><path d="M16 7h3v3"/></svg></button>
-        <button type="button" className={`header-tool${monitorOpen ? ' active' : ''}`} aria-label="Monitor" title="Monitor" aria-expanded={monitorOpen} aria-controls="monitor-sidebar" onClick={() => setMonitorOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
-        <button type="button" className={`header-tool${chatOpen ? ' active' : ''}`} aria-label="Chat" title="Chat" aria-expanded={chatOpen} aria-controls="chat-sidebar" onClick={() => setChatOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
-        <div className="toolbar-separator" aria-hidden="true" />
-      </nav>
     {backtestOpen ? <BacktestScreen onBack={() => setBacktestOpen(false)} /> : <>
     <section className="chart-area">
       <div className="chart-quote"><BitcoinQuote /></div>
@@ -950,6 +944,12 @@ export default function App() {
         <div className="chat-sidebar-body"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg><span>O chat ficará aqui.</span></div>
       </section>
     </aside>
+      <nav className="sidebar-tools" aria-label="Ferramentas">
+        <button type="button" className={`backtest-nav${backtestOpen ? ' active' : ''}`} aria-label="Backtest" title="Backtest" aria-current={backtestOpen ? 'page' : undefined} onClick={() => setBacktestOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><path d="M16 7h3v3"/></svg></button>
+        <button type="button" className={`header-tool${monitorOpen ? ' active' : ''}`} aria-label="Monitor" title="Monitor" aria-expanded={monitorOpen} aria-controls="monitor-sidebar" onClick={() => setMonitorOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg></button>
+        <button type="button" className={`header-tool${chatOpen ? ' active' : ''}`} aria-label="Chat" title="Chat" aria-expanded={chatOpen} aria-controls="chat-sidebar" onClick={() => setChatOpen(open => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.2-4.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg></button>
+        <div className="toolbar-separator" aria-hidden="true" />
+      </nav>
     </div>
   </main>;
 }
