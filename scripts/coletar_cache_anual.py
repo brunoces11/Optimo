@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -24,10 +25,10 @@ WINDOW_DAYS = 365
 CHUNK_DAYS = 30
 
 
-def load_catalog(database: Path) -> tuple[list[dict], bool]:
+def load_catalog(database: Path, *, remote: bool = True) -> tuple[list[dict], bool]:
     instruments: dict[str, dict] = {}
     if database.is_file():
-        with sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True) as db:
+        with closing(sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True)) as db:
             table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_history_instruments'").fetchone()
             if table:
                 for metadata, creation in db.execute(
@@ -46,7 +47,7 @@ def load_catalog(database: Path) -> tuple[list[dict], bool]:
     merge(backtest_data.local_option_universe())
     catalog_incomplete = False
     try:
-        live = backtest_data.live_option_universe()
+        live = backtest_data.live_option_universe() if remote else []
         catalog_incomplete = any(item.get('catalog_incomplete') for item in live)
         merge(live)
     except backtest_data.DataUnavailable as exc:
@@ -64,7 +65,7 @@ def load_spans(database: Path) -> dict[tuple[str, str, str], list[tuple[int, int
     spans: dict[tuple[str, str, str], list[tuple[int, int]]] = defaultdict(list)
     if not database.is_file():
         return spans
-    with sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True)) as db:
         table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='backtest_data_pages'").fetchone()
         if table:
             for market, instrument, resolution, start, end in db.execute(
@@ -101,6 +102,59 @@ def format_time(timestamp_ms: int) -> str:
     return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat()
 
 
+def missing_ranges(spans: list[tuple[int, int]], start: int, end: int) -> list[tuple[int, int]]:
+    """Return only uncovered portions of an aligned half-open interval."""
+    missing = []
+    cursor = start
+    for page_start, page_end in spans:
+        if page_end <= cursor:
+            continue
+        if page_start >= end:
+            break
+        if page_start > cursor:
+            missing.append((cursor, min(page_start, end)))
+        cursor = max(cursor, page_end)
+        if cursor >= end:
+            break
+    if cursor < end:
+        missing.append((cursor, end))
+    return missing
+
+
+def page_gaps(database: Path, market: str, instrument: str, resolution: str,
+              start: int, end: int) -> list[tuple[int, int]]:
+    with closing(sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True, timeout=30)) as db:
+        rows = db.execute(
+            'SELECT start_ms,end_ms FROM backtest_data_pages WHERE market=? AND instrument=? '
+            'AND resolution=? AND start_ms<? AND end_ms>? ORDER BY start_ms,end_ms',
+            (market, instrument, resolution, end, start)).fetchall()
+    return missing_ranges(rows, start, end)
+
+
+def make_plan(options: list[dict], spans: dict, start: int, end: int) -> list[tuple[int, int, list[dict], bool]]:
+    plan = []
+    chunk_end = end
+    perpetual = {'instrument_name': collector.PERPETUAL}
+    while chunk_end > start:
+        chunk_start = max(start, floor_interval(chunk_end - CHUNK_DAYS * DAY_MS, '4H'))
+        selected = [item for item in options if has_gaps(spans, 'options', item, chunk_start, chunk_end)]
+        pending_perpetual = has_gaps(spans, 'perpetual', perpetual, chunk_start, chunk_end)
+        plan.append((chunk_start, chunk_end, selected, pending_perpetual))
+        chunk_end = chunk_start
+    return plan
+
+
+def describe_plan(plan: list, options: list[dict], spans: dict, start: int, end: int, label: str) -> int:
+    pending_options = sum(has_gaps(spans, 'options', item, start, end) for item in options)
+    pending_perpetual = has_gaps(spans, 'perpetual', {'instrument_name': collector.PERPETUAL}, start, end)
+    units = sum(len(selected) + int(perpetual) for _, _, selected, perpetual in plan)
+    print(f'{label}: {len(options)} contratos conhecidos; {len(options) - pending_options} sem lacunas '
+          f'e {pending_options} com lacunas; perpétuo {"pendente" if pending_perpetual else "coberto"}.', flush=True)
+    print(f'Trabalho pendente: {units} unidades (contrato/período de até 30 dias). '
+          'Páginas indisponíveis contam como consultadas, não como preços.', flush=True)
+    return units
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Completa um ano de cache de opções e BTC-PERPETUAL da Deribit.')
     parser.add_argument('--db', type=Path, default=collector.DEFAULT_DATABASE, help='Caminho do banco SQLite.')
@@ -112,47 +166,100 @@ def main() -> int:
 
     end = floor_interval(time.time_ns() // 1_000_000, '15M')
     start = end - WINDOW_DAYS * DAY_MS
-    print(f'Janela UTC: {format_time(start)} até {format_time(end)} (fim exclusivo).', flush=True)
-    print('Intervalos: 15M, 30M, 1H, 2H e 4H. Páginas sem dados não representam preços.', flush=True)
+    print(f'Janela móvel UTC: {format_time(start)} até {format_time(end)} (fim exclusivo).', flush=True)
+    print(f'Banco: {args.db}. Intervalos: 15M, 30M, 1H, 2H e 4H.', flush=True)
+    spans = load_spans(args.db)
+    options, _ = load_catalog(args.db, remote=False)
+    plan = make_plan(options, spans, start, end)
+    describe_plan(plan, options, spans, start, end, 'Diagnóstico local inicial')
+    print('Consultando catálogo remoto; novos contratos podem alterar o total...', flush=True)
     options, catalog_incomplete = load_catalog(args.db)
     if catalog_incomplete:
-        print('AVISO: catálogo remoto parcial; será necessário executar novamente.', flush=True)
+        print('AVISO: catálogo remoto parcial; o universo de contratos pode estar incompleto.', flush=True)
     spans = load_spans(args.db)
-    perpetual = {'instrument_name': collector.PERPETUAL}
-    errors = 0
-    empty = 0
+    plan = make_plan(options, spans, start, end)
+    total = describe_plan(plan, options, spans, start, end, 'Diagnóstico atualizado')
+    errors = empty = done = 0
+    started = time.monotonic()
     original_universe = backtest_data.option_universe
-    chunk_end = end
+    original_chart = backtest_data._chart_page
+    original_derive = collector._derive_option_pages
+    original_print = getattr(collector, 'print', None)
+    current = None
+
+    def report() -> None:
+        elapsed = time.monotonic() - started
+        eta = elapsed * (total - done) / done if done else None
+        estimate = f'{eta / 60:.1f} min' if eta is not None else 'calculando'
+        print(f'Progresso: {done}/{total} unidades processadas ({100 * done / total if total else 100:.1f}%); '
+              f'estimativa restante: {estimate}. Falhas: {errors}.', flush=True)
+
+    def chart_gaps(market, instrument, resolution, page_start, page_end, **kwargs):
+        for gap_start, gap_end in page_gaps(args.db, market, instrument, resolution, page_start, page_end):
+            original_chart(market, instrument, resolution, gap_start, gap_end, **kwargs)
+        return original_chart(market, instrument, resolution, page_start, page_end, **kwargs)
+
+    def derive_gaps(*, instrument, resolution, start_ms, end_ms, source_candles, path, max_cache_bytes):
+        pages = []
+        for gap_start, gap_end in page_gaps(args.db, 'options', instrument, resolution, start_ms, end_ms):
+            pages.extend(original_derive(instrument=instrument, resolution=resolution, start_ms=gap_start,
+                end_ms=gap_end, source_candles=source_candles, path=path, max_cache_bytes=max_cache_bytes))
+        return pages
+
+    def progress_print(message, *args, **kwargs):
+        nonlocal current, done
+        try:
+            event = json.loads(message)
+        except (TypeError, ValueError):
+            print(message, *args, **kwargs)
+            return
+        if not isinstance(event, dict) or 'instrument' not in event:
+            return
+        instrument = event['instrument']
+        if current is not None and instrument != current:
+            done += 1
+            report()
+        current = instrument
+        if event.get('status') == 'failed':
+            print(f'Falha: {instrument} {event.get("resolution")}: {event.get("error")}', flush=True)
+
     try:
-        while chunk_end > start:
-            chunk_start = max(start, floor_interval(chunk_end - CHUNK_DAYS * DAY_MS, '4H'))
-            selected = [item for item in options if has_gaps(spans, 'options', item, chunk_start, chunk_end)]
-            markets = []
-            if has_gaps(spans, 'perpetual', perpetual, chunk_start, chunk_end):
-                markets.append('perpetual')
-            if selected:
-                markets.append('options')
-            print(f'Período {format_time(chunk_start)} a {format_time(chunk_end)}: '
-                  f'{len(selected)} opções pendentes; mercados: {", ".join(markets) or "já cobertos"}.', flush=True)
-            if markets:
-                backtest_data.option_universe = lambda: selected
-                result = collector.collect_history(path=args.db, start_ms=chunk_start, end_ms=chunk_end,
-                    resolutions=REQUESTED_HISTORY_RESOLUTIONS, markets=tuple(markets),
-                    currencies=('BTC', 'USDC'), max_cache_mb=args.max_cache_mb)
-                errors += result['pages_failed']
-                empty += result['pages_empty']
-                catalog_incomplete = catalog_incomplete or result['catalog_incomplete']
-                spans = load_spans(args.db)
-                if any('Limite explícito do cache excedido' in error for error in result['errors']):
-                    print('Limite de conteúdo atingido; coleta interrompida e páginas anteriores preservadas.', flush=True)
-                    return 1
-            chunk_end = chunk_start
+        backtest_data._chart_page = chart_gaps
+        collector._derive_option_pages = derive_gaps
+        collector.print = progress_print
+        for chunk_start, chunk_end, selected, pending_perpetual in plan:
+            markets = (('perpetual',) if pending_perpetual else ()) + (('options',) if selected else ())
+            if not markets:
+                continue
+            print(f'Coletando {format_time(chunk_start)} a {format_time(chunk_end)}: '
+                  f'{len(selected)} opções; perpétuo {"pendente" if pending_perpetual else "coberto"}.', flush=True)
+            current = None
+            backtest_data.option_universe = lambda: selected
+            result = collector.collect_history(path=args.db, start_ms=chunk_start, end_ms=chunk_end,
+                resolutions=REQUESTED_HISTORY_RESOLUTIONS, markets=markets,
+                currencies=('BTC', 'USDC'), max_cache_mb=args.max_cache_mb)
+            errors += result['pages_failed']
+            empty += result['pages_empty']
+            catalog_incomplete = catalog_incomplete or result['catalog_incomplete']
+            if current is not None:
+                done += 1
+                report()
+            if any('Limite explícito do cache excedido' in error for error in result['errors']):
+                print('Limite de conteúdo atingido; páginas anteriores preservadas.', flush=True)
+                return 1
     finally:
         backtest_data.option_universe = original_universe
+        backtest_data._chart_page = original_chart
+        collector._derive_option_pages = original_derive
+        if original_print is None:
+            del collector.print
+        else:
+            collector.print = original_print
 
+    spans = load_spans(args.db)
     missing_options = sum(has_gaps(spans, 'options', item, start, end) for item in options)
-    missing_perpetual = has_gaps(spans, 'perpetual', perpetual, start, end)
-    print(f'Conferência de páginas: {missing_options} opções pendentes; '
+    missing_perpetual = has_gaps(spans, 'perpetual', {'instrument_name': collector.PERPETUAL}, start, end)
+    print(f'Conferência final: {missing_options} opções pendentes; '
           f'perpétuo {"pendente" if missing_perpetual else "coberto"}; '
           f'{errors} falhas e {empty} páginas sem dados nesta execução.', flush=True)
     print('Cobertura de páginas não garante candles em todos os intervalos; '
